@@ -3,7 +3,8 @@ import { publishedVoice, candidateFromFrame, DEFAULT_QUIET_HOURS, isSubscription
 import { loadVoicePreferences, saveVoicePreferences, voicePreferenceKey, type VoicePreferences } from "./preferences.js";
 
 const systemClock: VoiceClock = { now: Date.now, monotonic: () => performance.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) };
-interface Pending { candidate: VoiceCandidate; expires: number; metadata?: {project_name: string; rating: "S" | "A" | "B"} }
+interface SpokenScript { id: string; text: string }
+interface Pending { candidate?: VoiceCandidate; script?: SpokenScript; expires: number; metadata?: {project_name: string; rating: "S" | "A" | "B"} }
 interface Job extends Pending { generation: number; abort: AbortController; timer: unknown; phase: "resolving" | "starting" | "speaking" }
 
 /** One instance per logged-in browser page. It never creates a feed, fetches metadata or stores event data. */
@@ -26,6 +27,7 @@ export class TrackingVoiceController {
   private timer: unknown;
   private readonly events = new Map<string, number>();
   private readonly activities = new Map<string, number>();
+  private readonly spoken = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private stopObserving: (() => void) | undefined;
   private snapshot: VoiceSnapshot;
@@ -91,7 +93,7 @@ export class TrackingVoiceController {
     const next = validSession(session) ? Object.freeze({ user_id: session.user_id, epoch: session.epoch, role: session.role }) : null;
     if (next && this.session && this.same(next) && next.role === this.session.role) return;
     this.dropAll(); this.session = next; this.armed = false; this.activatedInSession = false; this.connected = false; this.failed = false; this.notBefore = Infinity;
-    this.events.clear(); this.activities.clear();
+    this.events.clear(); this.activities.clear(); this.spoken.clear();
     const loaded = next ? loadVoicePreferences(this.options.storage, next.user_id) : null;
     this.preferences = loaded?.preferences ?? { enabled: false, disabled: new Set(), quiet: { ...DEFAULT_QUIET_HOURS } };
     this.storageAvailable = loaded?.available ?? !!this.options.storage;
@@ -115,6 +117,27 @@ export class TrackingVoiceController {
     let gesture = false; try { gesture = this.options.speech.isUserGesture(event); } catch { /* Fail closed. */ }
     if (!gesture) { this.failed = true; this.armed = false; this.activatedInSession = false; this.dropAll(); this.publish(); return false; }
     this.dropAll(); this.preferences.enabled = true; this.armed = true; this.activatedInSession = true; this.failed = false; this.notBefore = this.elapsed(); this.persist(); this.tick(); return true;
+  }
+  /** Page-local default: show the dock as locked without writing the shared site preference. */
+  preferEnabledInSession(): boolean {
+    if (this.disposed || !this.session || this.preferences.enabled) return false;
+    this.preferences.enabled = true;
+    this.publish();
+    return true;
+  }
+  /** Arm from a trusted gesture without writing the shared site preference. */
+  enableFromGestureInSession(event: Event): boolean {
+    if (this.disposed || !this.session || this.availability() !== "available") { this.publish(); return false; }
+    let gesture = false; try { gesture = this.options.speech.isUserGesture(event); } catch { /* Fail closed. */ }
+    if (!gesture) { this.failed = true; this.armed = false; this.activatedInSession = false; this.dropAll(); this.publish(); return false; }
+    this.dropAll(); this.preferences.enabled = true; this.armed = true; this.activatedInSession = true; this.failed = false; this.notBefore = this.elapsed(); this.tick(); return true;
+  }
+  /** Undo a page-local default if the user never armed voice in this session. */
+  revertSessionEnabledPreference(): boolean {
+    if (this.disposed || !this.session || !this.preferences.enabled || this.armed || this.activatedInSession) return false;
+    this.preferences.enabled = false;
+    this.publish();
+    return true;
   }
   disable(): void {
     if (this.disposed) return;
@@ -160,6 +183,22 @@ export class TrackingVoiceController {
         arrived < this.notBefore || this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
     this.queue.push({...item, expires: arrived + VOICE_LIMITS.ttlMs}); this.pump(); this.publish(); return true;
   }
+  /** Host-owned spoken scripts, such as a page announcing new mode-watch alerts. Uses the same queue, arming, and quiet hours as tweet voice. */
+  announceScript(id: string, text: string): boolean {
+    if (this.disposed || !this.session) return false;
+    const arrived = this.elapsed();
+    this.tick();
+    const spokenId = typeof id === "string" ? id.trim() : "";
+    const script = normalizeSpokenText(text);
+    if (!spokenId || spokenId.length > 200 || !script || !Number.isFinite(arrived)) return false;
+    for (const [key, until] of this.spoken) if (until <= arrived) this.spoken.delete(key);
+    if (this.spoken.has(spokenId)) return false;
+    if (this.spoken.size >= VOICE_LIMITS.dedupe) return false;
+    this.spoken.set(spokenId, arrived + VOICE_LIMITS.dedupeMs);
+    if (!this.permitted(this.now()) || arrived < this.notBefore || this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
+    this.queue.push({ script: { id: spokenId, text: script }, expires: arrived + VOICE_LIMITS.ttlMs });
+    this.pump(); this.publish(); return true;
+  }
   private current(job: Job): boolean { return !this.disposed && this.active === job && job.generation === this.generation && !job.abort.signal.aborted; }
   private finish(job: Job): void {
     if (!this.current(job)) return;
@@ -174,31 +213,43 @@ export class TrackingVoiceController {
   private pump(): void {
     if (this.active || !this.permitted(this.now()) || !this.session) return;
     let next: Pending | undefined;
-    while ((next = this.queue.shift())) if (next.expires > this.elapsed() && !this.preferences.disabled.has(next.candidate.subscription_id)) break;
+    while ((next = this.queue.shift())) {
+      if (next.expires <= this.elapsed()) continue;
+      if (next.script) break;
+      if (next.candidate && !this.preferences.disabled.has(next.candidate.subscription_id)) break;
+    }
     if (!next || next.expires <= this.elapsed()) return;
     const job: Job = { ...next, abort: new AbortController(), generation: this.generation, phase: "resolving", timer: undefined };
     this.active = job;
+    if (job.script) {
+      this.beginSpeech(job, job.script.text);
+      return;
+    }
     job.timer = this.clock.setTimeout(() => this.finish(job), Math.min(VOICE_LIMITS.metadataMs, job.expires - this.elapsed()));
     const context = Object.freeze({ ...this.session, signal: job.abort.signal });
-    Promise.resolve().then(() => this.current(job) ? job.metadata ?? this.options.resolveMetadata(job.candidate, context) : null).then(value => {
-      if (!this.current(job)) return;
+    Promise.resolve().then(() => this.current(job) && job.candidate ? job.metadata ?? this.options.resolveMetadata(job.candidate, context) : null).then(value => {
+      if (!this.current(job) || !job.candidate) return;
       const metadata = job.metadata ?? verifiedMetadata(value, job.candidate);
       if (!metadata || !this.permitted(this.now()) || job.expires <= this.elapsed() || this.preferences.disabled.has(job.candidate.subscription_id)) { this.finish(job); return; }
-      this.clock.clearTimeout(job.timer); job.phase = "starting";
-      job.timer = this.clock.setTimeout(() => this.fail(job), VOICE_LIMITS.speechMs);
-      this.publish();
-      try {
-        this.options.speech.speak(`${metadata.project_name}，${metadata.rating}级。`, {
-          start: () => {
-            if (!this.current(job)) return;
-            if (!this.permitted(this.now()) || job.expires <= this.elapsed()) { this.dropAll(); this.publish(); return; }
-            job.phase = "speaking"; this.publish();
-          },
-          end: () => this.finish(job), error: () => this.fail(job),
-        });
-      } catch { this.fail(job); }
+      this.beginSpeech(job, `${metadata.project_name}，${metadata.rating}级。`);
     }).catch(() => this.finish(job));
     this.publish();
+  }
+  private beginSpeech(job: Job, text: string): void {
+    if (!this.current(job)) return;
+    this.clock.clearTimeout(job.timer); job.phase = "starting";
+    job.timer = this.clock.setTimeout(() => this.fail(job), VOICE_LIMITS.speechMs);
+    this.publish();
+    try {
+      this.options.speech.speak(text, {
+        start: () => {
+          if (!this.current(job)) return;
+          if (!this.permitted(this.now()) || job.expires <= this.elapsed()) { this.dropAll(); this.publish(); return; }
+          job.phase = "speaking"; this.publish();
+        },
+        end: () => this.finish(job), error: () => this.fail(job),
+      });
+    } catch { this.fail(job); }
   }
   /** Also safe to call on visibility/resume; timers never refill a dropped queue. */
   tick(): void {
@@ -228,6 +279,14 @@ export class TrackingVoiceController {
   destroy(): void {
     if (this.disposed) return;
     this.dropAll(); this.session = null; this.armed = false; this.activatedInSession = false; this.connected = false; this.disposed = true;
-    this.stopObserving?.(); this.stopObserving = undefined; this.publish(); this.listeners.clear(); this.events.clear(); this.activities.clear();
+    this.stopObserving?.(); this.stopObserving = undefined; this.publish(); this.listeners.clear(); this.events.clear(); this.activities.clear(); this.spoken.clear();
   }
+}
+
+function normalizeSpokenText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\s+/gu, " ").trim();
+  if (!text || text.length > 400) return null;
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(text)) return null;
+  return text;
 }

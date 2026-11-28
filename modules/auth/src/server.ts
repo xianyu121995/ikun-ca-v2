@@ -14,7 +14,8 @@ export function auth(): AuthHttp {
       /^\/api\/v1\/hunter\/(?:signals|discoveries\/[^/]+)$/,
       /^\/api\/v1\/tracking\/(?:subscriptions(?:\/sub_[a-f0-9-]{36})?|latest|activities)$/,
       /^\/api\/v1\/(?:commands\/cmd_[a-f0-9-]{36}|events\/stream)$/,
-    ],[/^\/$/,/^\/hunter$/, /^\/tracking$/]);
+      /^\/api\/v1\/mode-watch\/feed$/,
+    ],[/^\/$/,/^\/hunter$/, /^\/tracking$/, /^\/flap-fourmeme$/]);
     process.once("exit",()=>{try {store.close();} catch { /* already closed */ }});
   }
   return state.ikunAuth;

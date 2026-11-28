@@ -1,0 +1,437 @@
+import React from "react";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ModeWatchBoard } from "../app/flap-fourmeme/board.tsx";
+import {
+  EMPTY_COPY,
+  PENDING,
+  formatBeijing,
+  parseModeWatchFeed,
+  sourceStatusView,
+  sourceStatusSummary,
+  textOrPending,
+  alertSpeechText,
+  isDefaultAlert,
+  isOrdinaryParamAlert,
+  isSpeakableAlert,
+  createAlertVoiceGate,
+  discoveryTime,
+  matchesPlatformFilter,
+  matchesSourceFilter,
+} from "./mode-watch-feed.ts";
+import { readModeWatchFeed } from "./mode-watch-feed-server.ts";
+
+const FEED = {
+  version: 1,
+  engine_version: 4,
+  engine_release: "4.3.1",
+  updated_at: "2026-11-28T16:00:00.000Z",
+  modes: [
+    {
+      mode_id: "mode-a",
+      merged_mode_ids: ["mode-old"],
+      platform: "Flap",
+      name: "示例玩法",
+      summary: "有依据的简介",
+      stage: "open",
+      stage_label: "开放参与",
+      priority: "P0",
+      verification_status: "verified",
+      participation_method: null,
+      open_at: "2026-11-28T08:00:00.000Z",
+      contract_addresses: ["0x0000000000000000000000000000000000000001"],
+      official_url: "https://flap.sh/example",
+      first_seen_at: "2026-11-28T08:00:00.000Z",
+      brief: {
+        platform: "Flap",
+        name: "示例玩法",
+        mechanism: null,
+        first_seen_at: "2026-11-28T07:00:00.000Z",
+        first_source: "flap-apps",
+        first_evidence_url: "https://flap.sh/example",
+        stage: "open",
+        stage_label: "开放参与",
+        verification_status: "verified",
+        contract_addresses: ["0x0000000000000000000000000000000000000001"],
+      },
+    },
+    { mode_id: "mode-a", name: "重复卡片不应出现" },
+    { name: "没有 mode_id 的项应忽略" },
+  ],
+  alerts: [
+    {
+      id: "alert-1",
+      mode_id: "mode-a",
+      change: "new_mode",
+      brief: {
+        platform: "Flap",
+        name: "示例玩法",
+        mechanism: null,
+        first_seen_at: "2026-11-28T07:00:00.000Z",
+        first_source: "flap-apps",
+        first_evidence_url: "https://flap.sh/example",
+        stage: "open",
+        stage_label: "开放参与",
+        verification_status: "verified",
+        contract_addresses: [],
+      },
+    },
+  ],
+  sources: {
+    "flap-apps": { enabled: true, status: "ok", verified_live: true, last_ok: "2026-11-28T16:00:00.000Z" },
+    "four-http": { enabled: true, status: "partial", current_error: "page 2 timeout" },
+    "github": { enabled: false, status: "disabled" },
+    "bsc-logs": { enabled: false, status: "disabled", current_error: "unconfigured rpc" },
+    "x-official": { enabled: true, status: "error", current_error: "unauthorized" },
+  },
+};
+
+test("parseModeWatchFeed keeps one card per mode_id and leaves missing fields null", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  assert.equal(parsed.modes.length, 1);
+  assert.equal(parsed.modes[0]?.mode_id, "mode-a");
+  assert.equal(parsed.modes[0]?.participation_method, null);
+  assert.equal(parsed.modes[0]?.brief?.mechanism, null);
+  assert.equal(parsed.alerts[0]?.id, "alert-1");
+  assert.equal(parsed.sources.length, 5);
+});
+
+test("missing values render as 待核实 and times use Beijing time", () => {
+  assert.equal(textOrPending(null), PENDING);
+  assert.equal(textOrPending(""), PENDING);
+  assert.equal(textOrPending("开放参与"), "开放参与");
+  assert.equal(formatBeijing(null), PENDING);
+  assert.equal(formatBeijing("not-a-time"), PENDING);
+  assert.equal(formatBeijing("2026-11-28T16:00:00.000Z"), "2026-11-29 00:00:00 北京时间");
+});
+
+test("source status labels stay within the agreed set", () => {
+  assert.equal(sourceStatusView({ enabled: false, status: "disabled" }).label, "未启用");
+  assert.equal(sourceStatusView({ enabled: true, status: "error" }).label, "失败");
+  assert.equal(sourceStatusView({ enabled: true, status: "partial" }).label, "部分成功");
+  assert.equal(sourceStatusView({ enabled: true, status: "ok" }).label, "正常");
+  assert.equal(sourceStatusView({ enabled: true, status: null }).label, "待核实");
+});
+
+test("readModeWatchFeed reports unconfigured, missing, and invalid feeds", () => {
+  assert.deepEqual(readModeWatchFeed(undefined), { ok: false, reason: "unconfigured" });
+  assert.deepEqual(readModeWatchFeed("/tmp/mode-watch-feed-does-not-exist.json"), { ok: false, reason: "missing" });
+  const dir = mkdtempSync(join(tmpdir(), "mode-watch-feed-"));
+  const invalid = join(dir, "bad.json");
+  writeFileSync(invalid, "{not json");
+  assert.deepEqual(readModeWatchFeed(invalid), { ok: false, reason: "invalid" });
+});
+
+test("board renders exact page name, source states, brief reminders, and hides empty 待核实 fields", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.match(html, /FLAP\/FOURMEME监控/);
+  assert.match(html, /未启用/);
+  assert.match(html, /失败/);
+  assert.match(html, /部分成功/);
+  assert.match(html, /开放参与/);
+  assert.match(html, /示例玩法/);
+  assert.match(html, /2026-11-29 00:00:00 北京时间/);
+  assert.match(html, /发现新玩法/);
+  assert.equal(html.includes("重复卡片不应出现"), false);
+  assert.equal(html.includes("提醒 ID"), false);
+  assert.equal(html.includes("alert-1"), false);
+  assert.equal(html.includes("P0"), false);
+  assert.equal(html.includes("P1"), false);
+  assert.equal(html.includes("new_mode"), false);
+  assert.equal(html.includes(">open<"), false);
+  assert.equal(html.includes("verified"), false);
+});
+
+test("board explains a missing snapshot without inventing modes", () => {
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: false, reason: "missing" }} />);
+  assert.match(html, /FLAP\/FOURMEME监控/);
+  assert.match(html, new RegExp(EMPTY_COPY.missing));
+});
+
+
+test("discovery time uses first_seen_at in Beijing time and stays 待核实 when missing", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  assert.equal(discoveryTime(parsed.modes[0]), "2026-11-28 16:00:00 北京时间");
+  assert.equal(discoveryTime(parsed.alerts[0]?.brief), "2026-11-28 15:00:00 北京时间");
+  assert.equal(discoveryTime({ first_seen_at: null }), PENDING);
+});
+
+test("alert speech is only name and Chinese stage, without platform, priority letters, or analysis", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  assert.equal(alertSpeechText({ ...parsed.alerts[0]!, priority: "P1", name: "Royalty", brief: { ...parsed.alerts[0]!.brief!, name: "Royalty", stage_label: "已上线" } }), "Royalty · 已上线");
+  assert.equal(alertSpeechText(parsed.alerts[0]!), "示例玩法 · 开放参与");
+  assert.equal(alertSpeechText({ ...parsed.alerts[0]!, priority: "P1", brief: { ...parsed.alerts[0]!.brief!, stage_label: null } }), "示例玩法");
+  assert.equal(alertSpeechText({ ...parsed.alerts[0]!, name: null, brief: { ...parsed.alerts[0]!.brief!, name: null, stage_label: "已上线" }, priority: "P1" }), null);
+  const spoken = alertSpeechText({ ...parsed.alerts[0]!, priority: "P1", name: "Royalty", brief: { ...parsed.alerts[0]!.brief!, name: "Royalty", stage_label: "已上线" } })!;
+  assert.equal(spoken.includes("P1"), false);
+  assert.equal(spoken.includes("发现时间"), false);
+  assert.equal(spoken.includes("new_mode"), false);
+  assert.equal(spoken.includes("Flap"), false);
+  assert.equal(spoken.includes("发现新玩法"), false);
+});
+
+test("voice gate baselines the first snapshot and only returns later new alert ids", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  const gate = createAlertVoiceGate();
+  assert.deepEqual(gate.ingest(parsed.alerts).map(item => item.id), []);
+  assert.deepEqual(gate.ingest(parsed.alerts).map(item => item.id), []);
+  const extra = { ...parsed.alerts[0]!, id: "alert-2", name: "后出现的提醒" };
+  const fresh = gate.ingest([parsed.alerts[0]!, extra]);
+  assert.deepEqual(fresh.map(item => item.id), ["alert-2"]);
+  assert.deepEqual(gate.ingest([extra]).map(item => item.id), []);
+});
+
+test("voice gate does not reopen the same alert after AI analysis is filled in", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  const gate = createAlertVoiceGate();
+  assert.deepEqual(gate.ingest([]).map(item => item.id), []);
+  const first = { ...parsed.alerts[0]!, id: "same-alert", ai_analysis: null };
+  const fresh = gate.ingest([first]);
+  assert.deepEqual(fresh.map(item => item.id), ["same-alert"]);
+  const spoken = alertSpeechText({ ...first, priority: "P1", ai_analysis: { intro: "这是简介", innovation: "这是创新点", participation: "这是参与方式" } });
+  assert.equal(spoken, "示例玩法 · 开放参与");
+  assert.equal(spoken?.includes("简介"), false);
+  assert.equal(spoken?.includes("创新"), false);
+  assert.equal(spoken?.includes("参与方式"), false);
+  assert.deepEqual(gate.ingest([{ ...first, ai_analysis: { intro: "这是简介", innovation: "这是创新点", participation: "这是参与方式" } }]).map(item => item.id), []);
+});
+
+test("board details show discovery time and core fields without cancelled internals", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.match(html, /首次发现 2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /发现时间/);
+  assert.match(html, /所属平台/);
+  assert.match(html, /本次发现/);
+  assert.match(html, /发现来源/);
+  assert.match(html, /flap-apps/);
+  assert.match(html, /https:\/\/flap\.sh\/example/);
+  assert.match(html, /<details/);
+  assert.equal(html.includes("参与方式"), false);
+  assert.equal(html.includes("提醒详情"), false);
+  assert.equal(html.includes("玩法 ID"), false);
+});
+
+test("source status summary counts known labels", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  assert.equal(sourceStatusSummary(parsed.sources), "共 5 项：正常 1，部分成功 1，失败 1，未启用 2");
+  assert.equal(sourceStatusSummary([]), `来源状态${PENDING}`);
+});
+
+test("board puts alerts and modes before a collapsed source status panel", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  const alertsAt = html.indexOf(">提醒<");
+  const modesAt = html.indexOf(">玩法卡片<");
+  const sourcesAt = html.indexOf(">来源状态<");
+  assert.ok(alertsAt >= 0 && modesAt >= 0 && sourcesAt >= 0);
+  assert.ok(alertsAt < sourcesAt);
+  assert.ok(modesAt < sourcesAt);
+  assert.match(html, /共 5 项：正常 1，部分成功 1，失败 1，未启用 2/);
+  const start = html.indexOf("ff-sources-panel");
+  assert.ok(start >= 0);
+  const tag = html.slice(html.lastIndexOf("<", start), html.indexOf(">", start) + 1);
+  assert.match(tag, /<details/);
+  assert.equal(tag.includes("open"), false);
+  assert.match(html, /class="ff-alert"/);
+  assert.match(html, /class="ff-card-wrap"/);
+});
+
+test("page css keeps details in block flow so disclosure still works", () => {
+  const css = readFileSync(new URL("../app/flap-fourmeme/flap-fourmeme.css", import.meta.url), "utf8");
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const detailsBlock = /\.ff-page \.ff-alert,\s*\.ff-page \.ff-card-wrap,\s*\.ff-page \.ff-sources-panel \{[^}]*display: block;/;
+  assert.match(withoutComments, detailsBlock);
+  assert.equal(/\.ff-page \.ff-alert,[^{]*\{[^}]*display:\s*flex/.test(withoutComments), false);
+});
+
+test("platform filter uses live Flap and Four.meme values and leaves unmatched sources in 全部", () => {
+  const parsed = parseModeWatchFeed({
+    ...FEED,
+    modes: [
+      ...(FEED.modes as object[]),
+      { mode_id: "mode-four", platform: "Four.meme", name: "Royalty", stage_label: "已上线", priority: "P1" },
+    ],
+    alerts: [
+      ...(FEED.alerts as object[]),
+      { id: "alert-four", platform: "Four.meme", name: "Royalty", priority: "P1", stage_label: "已上线", change: "new_mode" },
+    ],
+    sources: {
+      ...FEED.sources,
+      "four-announcements": { enabled: true, status: "ok" },
+      github: { enabled: true, status: "ok" },
+      "wss-56": { enabled: false, status: "disabled" },
+    },
+  });
+  assert.ok(parsed);
+  assert.equal(matchesPlatformFilter(parsed.modes[0]!, "Flap"), true);
+  assert.equal(matchesPlatformFilter(parsed.modes[0]!, "Four.meme"), false);
+  const fourMode = parsed.modes.find(item => item.mode_id === "mode-four");
+  assert.ok(fourMode);
+  assert.equal(matchesPlatformFilter(fourMode, "Four.meme"), true);
+  assert.equal(matchesPlatformFilter({ platform: null, brief: { platform: "Flap", name: null, mechanism: null, first_seen_at: null, first_source: null, first_evidence_url: null, stage: null, stage_label: null, verification_status: null, contract_addresses: [] } }, "Flap"), true);
+  assert.equal(matchesSourceFilter({ name: "flap-apps" }, "Flap"), true);
+  assert.equal(matchesSourceFilter({ name: "four-announcements" }, "Four.meme"), true);
+  assert.equal(matchesSourceFilter({ name: "github" }, "Flap"), false);
+  assert.equal(matchesSourceFilter({ name: "wss-56" }, "Four.meme"), false);
+  const flapHtml = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} platformFilter="Flap" />);
+  assert.match(flapHtml, /示例玩法/);
+  assert.equal(flapHtml.includes("Royalty"), false);
+  assert.match(flapHtml, /flap-apps/);
+  assert.equal(flapHtml.includes("four-announcements"), false);
+  const fourHtml = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} platformFilter="Four.meme" />);
+  assert.match(fourHtml, /Royalty/);
+  assert.equal(fourHtml.includes("示例玩法"), false);
+  assert.match(fourHtml, /four-announcements/);
+  assert.equal(fourHtml.includes("flap-apps"), false);
+  const allHtml = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.match(allHtml, /aria-label="按平台筛选"/);
+  assert.match(allHtml, />全部</);
+  assert.match(allHtml, />Flap</);
+  assert.match(allHtml, />Four\.meme</);
+  assert.match(allHtml, /示例玩法/);
+  assert.match(allHtml, /Royalty/);
+  assert.match(allHtml, /github/);
+  const sourcesAt = allHtml.indexOf(">来源状态<");
+  const alertsAt = allHtml.indexOf(">提醒<");
+  assert.ok(alertsAt >= 0 && sourcesAt > alertsAt);
+  const start = allHtml.indexOf("ff-sources-panel");
+  const tag = allHtml.slice(allHtml.lastIndexOf("<", start), allHtml.indexOf(">", start) + 1);
+  assert.equal(tag.includes("open"), false);
+});
+
+test("voice speaks first appearance, stage changes, and substantive new rules, not ordinary amount churn", () => {
+  const parsed = parseModeWatchFeed(FEED);
+  assert.ok(parsed);
+  const royalty = { ...parsed.alerts[0]!, name: "Royalty", platform: "Four.meme", priority: "P1", stage_label: "已上线", brief: { ...parsed.alerts[0]!.brief!, platform: "Four.meme", name: "Royalty", stage_label: "已上线" } };
+  const amountChurn = { ...royalty, change: "new_rule" as const, change_summary: "template_config.raisedAmount 1026300.7 → 1023960.4", id: "6b507b9d36e600f81d5a51cc8d91a606" };
+  const binanceAmount = { ...royalty, name: "Binance Agent ID Exclusive", change: "new_rule" as const, change_summary: "template_config.raisedAmount 18 → 18.1", brief: { ...royalty.brief!, name: "Binance Agent ID Exclusive" } };
+  const taxChange = { ...royalty, change: "new_rule" as const, material: true, change_summary: "交易税率 tradeTax由未记录变为 3", id: "fresh-tax" };
+  assert.equal(isSpeakableAlert({ change: "unknown_mode" } as typeof royalty), true);
+  assert.equal(isSpeakableAlert({ change: "new_mode" } as typeof royalty), true);
+  assert.equal(isSpeakableAlert({ change: "stage_change" } as typeof royalty), true);
+  assert.equal(isOrdinaryParamAlert(amountChurn), true);
+  assert.equal(isOrdinaryParamAlert(binanceAmount), true);
+  assert.equal(isDefaultAlert(amountChurn), false);
+  assert.equal(isSpeakableAlert(amountChurn), false);
+  assert.equal(isSpeakableAlert(taxChange), true);
+  assert.equal(alertSpeechText({ ...royalty, change: "unknown_mode" }), "Royalty · 已上线");
+  assert.equal(alertSpeechText({ ...royalty, change: "stage_change" }), "Royalty · 已上线");
+  assert.equal(alertSpeechText(amountChurn), null);
+  assert.equal(alertSpeechText(taxChange), "Royalty · 已上线");
+  const gate = createAlertVoiceGate();
+  const baseline = [
+    { ...royalty, id: "old-unknown", change: "unknown_mode" },
+    { ...amountChurn, id: "old-rule" },
+  ];
+  assert.deepEqual(gate.ingest(baseline).map(item => item.id), []);
+  const later = [
+    ...baseline,
+    amountChurn,
+    { ...royalty, id: "fresh-stage", change: "stage_change" },
+    taxChange,
+  ];
+  const fresh = gate.ingest(later);
+  assert.deepEqual(fresh.map(item => item.id), ["6b507b9d36e600f81d5a51cc8d91a606", "fresh-stage", "fresh-tax"]);
+  assert.deepEqual(fresh.map(item => alertSpeechText(item)), [null, "Royalty · 已上线", "Royalty · 已上线"]);
+});
+
+test("board hides ordinary parameter new_rule alerts and marks unverified clues", () => {
+  const parsed = parseModeWatchFeed({
+    ...FEED,
+    alerts: [
+      ...(FEED.alerts as object[]),
+      { id: "6b507b9d36e600f81d5a51cc8d91a606", platform: "Four.meme", name: "Royalty", change: "new_rule", change_summary: "template_config.raisedAmount 1026300.7 → 1023960.4", priority: "P1", stage_label: "已上线" },
+      { id: "binance-amt", platform: "Four.meme", name: "Binance Agent ID Exclusive", change: "new_rule", change_summary: "template_config.raisedAmount 18 → 18.1", priority: "P1", stage_label: "已上线" },
+      { id: "tax-rule", platform: "Four.meme", name: "Royalty", change: "new_rule", material: true, change_summary: "交易税率 tradeTax由未记录变为 3", stage_label: "已上线" },
+      { id: "pending-mode", platform: "Flap", name: "待核玩法", change: "unknown_mode", stage_label: "测试中" },
+    ],
+  });
+  assert.ok(parsed);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.equal(html.includes("1026300.7"), false);
+  assert.equal(html.includes("18.1"), false);
+  assert.equal(html.includes("6b507b9d36e600f81d5a51cc8d91a606"), false);
+  assert.match(html, /交易税率 tradeTax由未记录变为 3/);
+  assert.match(html, /待核玩法/);
+  assert.match(html, /待确认/);
+  assert.equal(html.includes("P1"), false);
+  const amount = parsed.alerts.find(item => item.id === "6b507b9d36e600f81d5a51cc8d91a606");
+  assert.ok(amount);
+  assert.equal(isDefaultAlert(amount), false);
+});
+
+
+test("board shows the original reminder first and later fills AI fields on the same card", () => {
+  const parsed = parseModeWatchFeed({
+    ...FEED,
+    alerts: [
+      {
+        id: "alert-1",
+        mode_id: "mode-a",
+        change: "new_mode",
+        platform: "Flap",
+        name: "示例玩法",
+        stage_label: "开放参与",
+        change_summary: "发现新玩法",
+        summary: "有依据的简介",
+        brief: (FEED.alerts as { brief?: object }[])[0]?.brief,
+        ai_analysis: { status: "pending" },
+      },
+    ],
+  });
+  assert.ok(parsed);
+  const pending = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.match(pending, /示例玩法/);
+  assert.match(pending, /有依据的简介|发现新玩法/);
+  assert.equal(pending.includes("AI 玩法简介"), false);
+  assert.equal(pending.includes("alert-1"), false);
+  assert.equal(pending.includes("P0"), false);
+  const ready = parseModeWatchFeed({
+    ...FEED,
+    alerts: [
+      {
+        ...(FEED.alerts as object[])[0],
+        id: "alert-1",
+        change: "new_mode",
+        name: "示例玩法",
+        stage_label: "开放参与",
+        ai_analysis: {
+          status: "ok",
+          intro: "这是后补的玩法简介",
+          innovation: "这是后补的核心创新",
+          participation: "这是后补的参与方式",
+          change_judgment: "属于新机制",
+          stage: "开放参与",
+        },
+      },
+    ],
+  });
+  assert.ok(ready);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: ready }} />);
+  assert.match(html, /示例玩法/);
+  assert.match(html, /AI 玩法简介/);
+  assert.match(html, /这是后补的玩法简介/);
+  assert.match(html, /AI 核心创新分析/);
+  assert.match(html, /这是后补的核心创新/);
+  assert.match(html, /AI 参与方式分析/);
+  assert.match(html, /这是后补的参与方式/);
+  assert.equal(html.includes("sk-"), false);
+  assert.equal(html.includes("DEEPSEEK_API_KEY"), false);
+  assert.equal((html.match(/示例玩法/g) || []).length > 0, true);
+});

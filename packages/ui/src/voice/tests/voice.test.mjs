@@ -258,3 +258,74 @@ test("owner-configurable quiet hours: custom window, same-day window and disable
   assert.equal(isVoiceQuietHours(at("2026-10-16T16:30:00.000Z"), { enabled: false, start: 22, end: 8 }), false);
   assert.equal(nextVoiceBoundaryMs(at("2026-10-17T04:30:00.000Z"), noon), 90 * 60_000);
 });
+
+test("announceScript speaks host-provided text once and does not change tweet wording", async () => {
+  const f = fixture(); f.enable();
+  assert.equal(f.voice.announceScript("alert-1", "  Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。  "), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, ["Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。"]);
+  assert.equal(f.resolved.length, 0);
+  f.speech.end();
+  assert.equal(f.voice.announceScript("alert-1", "Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。"), false);
+  await flush();
+  assert.equal(f.speech.calls.length, 1);
+  assert.equal(f.send(), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, [
+    "Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。",
+    "真实项目名称，A级。",
+  ]);
+  f.voice.destroy();
+});
+
+test("announceScript stays silent without a gesture and rejects empty or unsafe text", async () => {
+  const f = fixture();
+  assert.equal(f.voice.announceScript("alert-2", "Flap 有新提醒。"), false);
+  assert.equal(f.speech.calls.length, 0);
+  f.enable();
+  assert.equal(f.voice.announceScript("", "Flap 有新提醒。"), false);
+  assert.equal(f.voice.announceScript("alert-3", "   "), false);
+  assert.equal(f.voice.announceScript("alert-4", "\u202e反向文本"), false);
+  assert.equal(f.speech.calls.length, 0);
+  f.voice.destroy();
+});
+
+test("preferEnabledInSession turns the dock on in memory without writing the shared preference", () => {
+  const f = fixture();
+  assert.equal(f.voice.getSnapshot().enabled, false);
+  assert.equal(f.voice.getSnapshot().status, "off");
+  assert.equal(f.voice.preferEnabledInSession(), true);
+  assert.equal(f.voice.getSnapshot().enabled, true);
+  assert.equal(f.voice.getSnapshot().armed, false);
+  assert.equal(f.voice.getSnapshot().status, "locked");
+  assert.equal(f.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  f.voice.destroy();
+});
+
+test("enableFromGestureInSession arms without writing the shared preference", () => {
+  const f = fixture();
+  assert.equal(f.voice.enableFromGestureInSession(gesture), true);
+  assert.equal(f.voice.getSnapshot().enabled, true);
+  assert.equal(f.voice.getSnapshot().armed, true);
+  assert.equal(f.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  const otherPage = fixture({ storage: f.storage });
+  assert.equal(otherPage.voice.getSnapshot().enabled, false);
+  otherPage.voice.destroy();
+  f.voice.destroy();
+});
+
+test("revertSessionEnabledPreference restores off only when the session default was never armed", () => {
+  const idle = fixture();
+  idle.voice.preferEnabledInSession();
+  assert.equal(idle.voice.revertSessionEnabledPreference(), true);
+  assert.equal(idle.voice.getSnapshot().enabled, false);
+  assert.equal(idle.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  idle.voice.destroy();
+  const armed = fixture();
+  armed.voice.preferEnabledInSession();
+  armed.voice.enableFromGestureInSession(gesture);
+  assert.equal(armed.voice.revertSessionEnabledPreference(), false);
+  assert.equal(armed.voice.getSnapshot().enabled, true);
+  assert.equal(armed.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  armed.voice.destroy();
+});

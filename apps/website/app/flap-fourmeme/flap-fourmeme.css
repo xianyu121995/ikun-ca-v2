@@ -26,5 +26,8 @@
 .ff-page .ff-sources > summary h2 { margin: 0; }
 .ff-page .ff-sources ul, .ff-page .ff-sources .ff-note { margin: 0 12px 12px; }
 .ff-page .ff-detail { padding: 0 12px 14px; }
+.ff-page .ff-evidence { display: block; margin-top: 10px; }
+.ff-page .ff-evidence summary { cursor: pointer; color: var(--ik-secondary); }
+.ff-page .ff-evidence p { margin: 8px 0 0; white-space: pre-wrap; }
 .ff-page .ff-card-title { font-weight: 700; }
 .ff-page .ff-card-wrap .ff-card { border: 0; box-shadow: none; background: transparent; }

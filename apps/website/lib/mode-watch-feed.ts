@@ -373,21 +373,189 @@ export function discoveryTime(value: { first_seen_at?: string | null } | null | 
   return formatBeijing(value?.first_seen_at ?? null);
 }
 
-const ANNOUNCED_CHANGES = new Set(["unknown_mode", "stage_change"]);
+export interface PublicField { label: string; text: string; href?: string }
+export interface PublicCard { title: string; needsConfirmation: boolean; fields: PublicField[]; evidenceBody: string | null }
 
-/** Voice is only for a mode's first appearance or a real stage change. Rule and template config edits stay on the page. */
-export function shouldAnnounceAlert(alert: Pick<ModeAlert, "change">): boolean {
+const CONFIRMED_STATUS = new Set(["verified", "confirmed", "已核实", "已确认"]);
+const SPOKEN_CHANGES = new Set(["unknown_mode", "new_mode", "stage_change", "mechanism_change", "new_mechanism"]);
+const SILENT_CHANGES = new Set(["new_rule", "rule_change", "rule_update", "config_change", "template_change", "param_change", "parameter_change", "text_change", "copy_change", "new_token", "token_issued"]);
+const PARAM_FIELDS: Array<{ keys: string[]; label: string; withValue: boolean }> = [
+  { keys: ["raisedAmount", "raised_amount"], label: "募集金额", withValue: true },
+  { keys: ["supply", "totalSupply", "total_supply"], label: "供应量", withValue: true },
+  { keys: ["saleAmount", "sales", "sale_count", "sellAmount"], label: "销售数量", withValue: true },
+  { keys: ["creationFee", "createFee", "creation_fee"], label: "创建费用", withValue: true },
+  { keys: ["whitelist", "white_list", "whiteList"], label: "白名单", withValue: false },
+];
+
+function hasHan(text: string): boolean {
+  return /\p{Script=Han}/u.test(text);
+}
+
+function isInternalToken(text: string): boolean {
+  return /^(?:new_rule|new_mode|unknown_mode|stage_change|mechanism_change|new_mechanism|rule_change|rule_update|config_change|template_change|new_token|token_issued|verified|unverified|pending|signal|P[0-2])$/i.test(text.trim());
+}
+
+function isJsonLike(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return true;
+  if (/"[A-Za-z0-9_]+"\s*:/.test(trimmed)) return true;
+  return trimmed.includes("...") && /[{["]/.test(trimmed);
+}
+
+function prose(value: unknown): string | null {
+  const text = asString(value)?.replace(/\s+/g, " ").trim();
+  if (!text || isInternalToken(text) || isJsonLike(text)) return null;
+  return text;
+}
+
+function chineseProse(value: unknown): string | null {
+  const text = prose(value);
+  return text && hasHan(text) ? text : null;
+}
+
+function pickDescription(values: unknown[]): string | null {
+  const texts = values.map(prose).filter((item): item is string => item !== null);
+  return texts.find(hasHan) ?? texts[0] ?? null;
+}
+
+function usableTime(value: unknown): string | null {
+  const formatted = formatBeijing(value);
+  return formatted === PENDING ? null : formatted;
+}
+
+function needsConfirmation(status: string | null | undefined): boolean {
+  const text = (status ?? "").trim().toLowerCase();
+  return !CONFIRMED_STATUS.has(text);
+}
+
+function scalar(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  const text = prose(value);
+  return text && text.length <= 80 ? text : null;
+}
+
+function parameterChange(rest: Record<string, unknown>): string | null {
+  const parts: string[] = [];
+  for (const field of PARAM_FIELDS) {
+    const key = field.keys.find(name => rest[name] !== undefined && rest[name] !== null && rest[name] !== "");
+    if (!key) continue;
+    const value = scalar(rest[key]);
+    parts.push(field.withValue && value ? `${field.label}调整为 ${value}` : `${field.label}有调整`);
+  }
+  return parts.length ? parts.join("；") : null;
+}
+
+function networkName(rest: Record<string, unknown>): string | null {
+  for (const key of ["network", "chain_name", "chain"]) {
+    const text = prose(rest[key]);
+    if (text && !/^\d+$/.test(text)) return text;
+  }
+  return null;
+}
+
+function contractText(values: string[]): string | null {
+  const rows = values.map(item => item.trim()).filter(item => item.length > 0);
+  return rows.length ? rows.join("、") : null;
+}
+
+function evidenceLink(values: unknown[]): string | null {
+  for (const value of values) {
+    const href = safeHref(value);
+    if (href) return href;
+    const row = asRecord(value);
+    if (row) {
+      const nested = evidenceLink([row.url, row.href, row.link, row.first_evidence_url, row.official_url]);
+      if (nested) return nested;
+    }
+    if (Array.isArray(value)) {
+      const nested = evidenceLink(value);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function evidenceBody(values: unknown[], link: string | null, summary: string | null): string | null {
+  const found: string[] = [];
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 3 || found.length > 4) return;
+    const text = prose(value);
+    if (text && text !== link && text !== summary && !safeHref(text) && !found.includes(text)) found.push(text);
+    const row = asRecord(value);
+    if (row) for (const key of ["description", "text", "body", "excerpt", "content"]) visit(row[key], depth + 1);
+    if (Array.isArray(value)) for (const item of value) visit(item, depth + 1);
+  };
+  for (const value of values) visit(value, 0);
+  return found.length ? found.join("\n") : null;
+}
+
+function pushField(fields: PublicField[], label: string, text: string | null, href?: string | null) {
+  if (!text) return;
+  fields.push(href ? { label, text, href } : { label, text });
+}
+
+export function presentAlert(alert: ModeAlert): PublicCard {
+  const rest = alert.rest;
+  const summary = pickDescription([rest.summary_zh, rest.description_zh, rest.official_description_zh, alert.summary, rest.official_description, rest.description, alert.brief?.mechanism]);
+  const link = evidenceLink([alert.brief?.first_evidence_url, alert.official_url, alert.first_evidence, alert.evidence]);
+  const fields: PublicField[] = [];
+  pushField(fields, "所属平台", prose(alert.platform ?? alert.brief?.platform));
+  pushField(fields, "发现时间", usableTime(alert.brief?.first_seen_at ?? alert.first_seen_at));
+  pushField(fields, "当前阶段", chineseProse(alert.stage_label ?? alert.brief?.stage_label));
+  pushField(fields, "简短玩法介绍", summary);
+  pushField(fields, "本次变化", prose(alert.change_summary) ?? parameterChange(rest));
+  pushField(fields, "发现来源", prose(alert.first_source ?? alert.brief?.first_source));
+  pushField(fields, "原始证据", link, link);
+  pushField(fields, "所属网络", networkName(rest));
+  pushField(fields, "合约地址", contractText(alert.contract_addresses.length ? alert.contract_addresses : alert.brief?.contract_addresses ?? []));
+  pushField(fields, "官方来源时间", usableTime(alert.source_time));
+  pushField(fields, "参与入口", safeHref(alert.participation_url), safeHref(alert.participation_url));
+  return {
+    title: prose(alert.brief?.name ?? alert.name) ?? "未命名玩法",
+    needsConfirmation: needsConfirmation(alert.verification_status ?? alert.brief?.verification_status),
+    fields,
+    evidenceBody: evidenceBody([alert.evidence, alert.first_evidence], link, summary),
+  };
+}
+
+export function presentMode(mode: ModeCard): PublicCard {
+  const rest = mode.rest;
+  const summary = pickDescription([rest.summary_zh, rest.description_zh, rest.official_description_zh, mode.summary, rest.official_description, rest.description, mode.brief?.mechanism]);
+  const link = evidenceLink([mode.brief?.first_evidence_url, mode.official_url, mode.first_evidence, mode.evidence_timeline.map(item => item.url)]);
+  const fields: PublicField[] = [];
+  pushField(fields, "所属平台", prose(mode.platform ?? mode.brief?.platform));
+  pushField(fields, "发现时间", usableTime(mode.first_seen_at ?? mode.brief?.first_seen_at));
+  pushField(fields, "当前阶段", chineseProse(mode.stage_label ?? mode.brief?.stage_label));
+  pushField(fields, "简短玩法介绍", summary);
+  pushField(fields, "本次变化", prose(mode.change_summary) ?? parameterChange(rest));
+  pushField(fields, "发现来源", prose(mode.first_source ?? mode.brief?.first_source));
+  pushField(fields, "原始证据", link, link);
+  pushField(fields, "所属网络", networkName(rest));
+  pushField(fields, "合约地址", contractText(mode.contract_addresses.length ? mode.contract_addresses : mode.brief?.contract_addresses ?? []));
+  pushField(fields, "参与入口", safeHref(mode.participation_url), safeHref(mode.participation_url));
+  const timeline = mode.evidence_timeline.map(item => item.description);
+  return {
+    title: prose(mode.name ?? mode.brief?.name) ?? "未命名玩法",
+    needsConfirmation: needsConfirmation(mode.verification_status ?? mode.brief?.verification_status),
+    fields,
+    evidenceBody: evidenceBody([timeline, mode.first_evidence], link, summary),
+  };
+}
+
+/** Voice covers a new mode, a substantive mechanism change, or a real stage change. Ordinary parameter edits stay silent. */
+export function shouldAnnounceAlert(alert: ModeAlert): boolean {
   const change = (alert.change ?? "").trim().toLowerCase();
-  return ANNOUNCED_CHANGES.has(change);
+  if (SPOKEN_CHANGES.has(change)) return true;
+  if (!change || SILENT_CHANGES.has(change)) return false;
+  return false;
 }
 
 export function alertSpeechText(alert: ModeAlert): string | null {
   if (!shouldAnnounceAlert(alert)) return null;
-  const name = (alert.brief?.name ?? alert.name ?? "").trim();
-  const priority = (alert.priority ?? "").trim();
-  const stage = (alert.brief?.stage_label ?? alert.stage_label ?? "").trim();
-  if (!name && !priority && !stage) return null;
-  return `${name || PENDING} ${priority || PENDING} · ${stage || PENDING}`;
+  const card = presentAlert(alert);
+  const stage = card.fields.find(field => field.label === "当前阶段")?.text;
+  if (card.title === "未命名玩法" && !stage) return null;
+  return stage ? `${card.title} · ${stage}` : card.title;
 }
 
 export type PlatformFilter = "all" | "flap" | "four";

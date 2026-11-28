@@ -13,7 +13,7 @@ export default async function HackathonTweetsPage() {
   await refreshActiveWatches();
   const watches = listWatches();
   const tweets = listTweets();
-  return <div className="hk-page"><AppShell pathname="/hackathon-tweets" LinkComponent={WorkspaceLink} footer={<p>只保存黑客松官推监控。不写入猎手发现或猎手项目监控。</p>}>
+  return <div className="hk-page"><AppShell pathname="/hackathon-tweets" LinkComponent={WorkspaceLink}>
     <HackathonTweetBoard watches={watches} tweets={tweets} csrf={session.csrf_token} />
   </AppShell></div>;
 }

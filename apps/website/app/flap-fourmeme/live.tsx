@@ -2,50 +2,42 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSiteVoice } from "../../components/voice-context";
-import { alertSpeechText, createAlertVoiceGate, flapVoiceEnabled, flapVoiceStorageKey, type FeedLoad, type ModeAlert, type ModeWatchFeed } from "../../lib/mode-watch-feed";
+import {
+  browserVoiceStorage,
+  flapVoiceCanAnnounce,
+  hasGlobalVoiceOptOut,
+  readFlapVoiceChoice,
+  readGlobalVoiceEnabled,
+  setFlapVoicePagePolicy,
+  shouldDefaultFlapVoiceOn,
+  userIdFromVoicePreferenceKey,
+  writeFlapVoiceChoice,
+} from "../../lib/flap-voice-preference";
+import { alertSpeechText, createAlertVoiceGate, type FeedLoad, type ModeAlert, type ModeWatchFeed, type PlatformFilter } from "../../lib/mode-watch-feed";
 import { ModeWatchBoard } from "./board";
 
 const FEED_PATH = "/api/v1/mode-watch/feed";
 
-function readFlapVoice(userId: string | null): string | null {
-  try { return window.localStorage.getItem(flapVoiceStorageKey(userId)); } catch { return null; }
-}
-
-function writeFlapVoice(userId: string | null, value: "on" | "off") {
-  try { window.localStorage.setItem(flapVoiceStorageKey(userId), value); } catch { /* The page still follows the in-memory choice. */ }
-}
-
 export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
   const [load, setLoad] = useState<FeedLoad>(initial);
-  const [choice, setChoice] = useState<"on" | "off" | "unset">("unset");
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("all");
   const controller = useSiteVoice();
-  // The gate lives for the whole visit. Platform filtering and a later AI note must not reset it.
   const gate = useRef(createAlertVoiceGate());
-  const waiting = useRef<ModeAlert[]>([]);
+  const pending = useRef<ModeAlert[]>([]);
   const voice = useRef(controller);
-  const enabledRef = useRef(true);
-  const readyRef = useRef(false);
-  const userRef = useRef<string | null>(null);
   voice.current = controller;
 
   function speak(alerts: ModeAlert[]) {
-    if (!readyRef.current || !voice.current) { waiting.current.push(...alerts); return; }
-    if (!enabledRef.current) return;
     const target = voice.current;
-    const again: ModeAlert[] = [];
+    // Do not call announceScript until voice can actually speak; it would burn the alert id.
+    if (!target || !flapVoiceCanAnnounce(target.getSnapshot())) {
+      pending.current.push(...alerts);
+      return;
+    }
     for (const alert of alerts) {
       const text = alertSpeechText(alert);
-      if (!text || !alert.id) continue;
-      if (!target.pageVoiceReady()) { again.push(alert); continue; }
-      target.announceScript(alert.id, text, "page");
+      if (text) target.announceScript(alert.id as string, text);
     }
-    if (again.length) waiting.current.push(...again);
-  }
-
-  function flushWaiting() {
-    const queued = waiting.current;
-    waiting.current = [];
-    speak(queued);
   }
 
   useEffect(() => {
@@ -71,37 +63,51 @@ export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
 
   useEffect(() => {
     if (!controller) return;
-    const userId = controller.voiceUserId();
-    userRef.current = userId;
-    const stored = readFlapVoice(userId);
-    const enabled = flapVoiceEnabled(stored);
-    enabledRef.current = enabled;
-    readyRef.current = true;
-    setChoice(stored === "on" || stored === "off" ? stored : "unset");
-    if (enabled) flushWaiting(); else waiting.current = [];
+    const flush = () => {
+      if (!flapVoiceCanAnnounce(controller.getSnapshot()) || !pending.current.length) return;
+      const queued = pending.current;
+      pending.current = [];
+      speak(queued);
+    };
+    flush();
+    return controller.subscribe(flush);
   }, [controller]);
 
   useEffect(() => {
-    if (!controller || choice === "off") return;
-    const arm = (event: Event) => {
-      controller.notePageGesture(event);
-      if (controller.pageVoiceReady()) flushWaiting();
-    };
-    document.addEventListener("click", arm, true);
-    document.addEventListener("keydown", arm, true);
+    if (!controller) return;
+    const storage = browserVoiceStorage();
+    const userId = userIdFromVoicePreferenceKey(controller.preferenceKey());
+    if (!userId) return;
+    const pageChoice = readFlapVoiceChoice(storage, userId);
+    const wantOn = shouldDefaultFlapVoiceOn({
+      pageChoice,
+      globalOptOut: hasGlobalVoiceOptOut(storage, userId),
+      globalEnabled: readGlobalVoiceEnabled(storage, userId),
+    });
+    const sessionOnly = wantOn && readGlobalVoiceEnabled(storage, userId) !== true;
+    let applied = false;
+    if (sessionOnly) {
+      setFlapVoicePagePolicy({ sessionOnlyDefaultOn: true });
+      applied = controller.preferEnabledInSession();
+    } else {
+      setFlapVoicePagePolicy({ sessionOnlyDefaultOn: false });
+    }
+    let wasEnabled = controller.getSnapshot().enabled;
+    let wasArmed = controller.getSnapshot().armed;
+    const unsubscribe = controller.subscribe(() => {
+      const snapshot = controller.getSnapshot();
+      if (snapshot.status === "signed-out") return;
+      if (!wasArmed && snapshot.armed && snapshot.enabled) writeFlapVoiceChoice(storage, userId, "on");
+      if (wasEnabled && !snapshot.enabled) writeFlapVoiceChoice(storage, userId, "off");
+      wasEnabled = snapshot.enabled;
+      wasArmed = snapshot.armed;
+    });
     return () => {
-      document.removeEventListener("click", arm, true);
-      document.removeEventListener("keydown", arm, true);
+      unsubscribe();
+      setFlapVoicePagePolicy({ sessionOnlyDefaultOn: false });
+      if (applied) controller.revertSessionEnabledPreference();
     };
-  }, [controller, choice]);
+  }, [controller]);
 
-  const voiceOn = choice !== "off";
-  return <ModeWatchBoard load={load} toolbar={<button type="button" className="ff-voice" aria-pressed={voiceOn} onClick={event => {
-    const next = voiceOn ? "off" : "on";
-    writeFlapVoice(userRef.current, next);
-    enabledRef.current = next === "on";
-    readyRef.current = true;
-    setChoice(next);
-    if (next === "on") { controller?.notePageGesture(event.nativeEvent); flushWaiting(); } else waiting.current = [];
-  }}>{voiceOn ? "本页语音开" : "本页语音关"}</button>} />;
+  return <ModeWatchBoard load={load} platformFilter={platformFilter} onPlatformFilterChange={setPlatformFilter} />;
 }

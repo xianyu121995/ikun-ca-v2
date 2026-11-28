@@ -247,69 +247,6 @@ test("browser lifecycle cancels pagehide/freeze, reloads personal storage, and d
   f.voice.setStreamConnected(true, session); f.enable(); const event = new Event("storage"); event.key = voicePreferenceKey(session.user_id); target.dispatchEvent(event); assert.equal(f.voice.getSnapshot().armed, false); cleanup(); assert.equal(f.voice.getSnapshot().status, "signed-out"); assert.equal(f.clock.timers.size, 0);
 });
 
-test("mode-watch scripts speak on the shared controller without resolving hunter metadata", async () => {
-  const f = fixture(); f.enable();
-  assert.equal(f.voice.announceScript("alert-1", "Flap的示例玩法有新提醒。阶段开放参与。机制待核实。发现时间 2026-11-28 15:00:00 北京时间。"), true);
-  await flush();
-  assert.deepEqual(f.speech.calls, ["Flap的示例玩法有新提醒。阶段开放参与。机制待核实。发现时间 2026-11-28 15:00:00 北京时间。"]);
-  assert.equal(f.resolved.length, 0);
-  assert.equal(f.voice.announceScript("alert-1", "同一条不再读"), false);
-  f.speech.end();
-  assert.equal(f.send(), true);
-  await flush();
-  assert.deepEqual(f.speech.calls, ["Flap的示例玩法有新提醒。阶段开放参与。机制待核实。发现时间 2026-11-28 15:00:00 北京时间。", "真实项目名称，A级。"]);
-  assert.equal(f.resolved.length, 1);
-  f.voice.destroy();
-});
-test("a mode-watch script waits behind hunter speech and a muted hunter subscription does not block it", async () => {
-  const f = fixture(); f.enable(); f.send(); await flush();
-  assert.equal(f.voice.announceScript("alert-9", "后到的提醒。发现时间 2026-11-28 15:00:00 北京时间。"), true);
-  assert.deepEqual(f.speech.calls, ["真实项目名称，A级。"]);
-  f.speech.end(); await flush();
-  assert.equal(f.speech.calls[1], "后到的提醒。发现时间 2026-11-28 15:00:00 北京时间。");
-  f.speech.end();
-  f.voice.setSubscriptionEnabled("sub_" + uuid(1), false);
-  assert.equal(f.voice.announceScript("alert-3", "订阅静音后仍播报。发现时间 2026-11-28 16:00:00 北京时间。"), true);
-  await flush();
-  assert.equal(f.speech.calls.at(-1), "订阅静音后仍播报。发现时间 2026-11-28 16:00:00 北京时间。");
-  assert.equal(f.resolved.length, 1);
-  f.voice.destroy();
-});
-test("flap page voice defaults on without enabling hunter voice or its saved preference", async () => {
-  const f = fixture();
-  const key = voicePreferenceKey(f.identity.user_id);
-  assert.equal(f.voice.notePageGesture({ isTrusted: false }), false);
-  assert.equal(f.voice.announceScript("alert-1", "Royalty · 已上线", "page"), false);
-  assert.equal(f.voice.notePageGesture(gesture), true);
-  assert.equal(f.voice.getSnapshot().enabled, false);
-  assert.equal(f.storage.getItem(key), null);
-  assert.equal(f.voice.pageVoiceReady(), true);
-  assert.equal(f.voice.announceScript("alert-1", "Royalty · 已上线", "page"), true);
-  await flush();
-  assert.deepEqual(f.speech.calls, ["Royalty · 已上线"]);
-  assert.equal(f.resolved.length, 0);
-  assert.equal(f.send(), false);
-  assert.equal(f.voice.announceScript("alert-1", "Royalty · 已上线", "page"), false);
-  await flush();
-  assert.equal(f.speech.calls.length, 1);
-  assert.equal(f.voice.getSnapshot().enabled, false);
-  f.voice.destroy();
-});
-test("mode-watch scripts stay silent while voice is off and are not replayed after it is enabled", async () => {
-  const f = fixture();
-  assert.equal(f.voice.announceScript("alert-1", "不应播报"), false);
-  await flush();
-  assert.equal(f.speech.calls.length, 0);
-  assert.equal(f.resolved.length, 0);
-  f.enable();
-  assert.equal(f.voice.announceScript("alert-1", "不应播报"), false);
-  await flush();
-  assert.equal(f.speech.calls.length, 0);
-  assert.equal(f.send(), true);
-  await flush();
-  assert.deepEqual(f.speech.calls, ["真实项目名称，A级。"]);
-  f.voice.destroy();
-});
 test("owner-configurable quiet hours: custom window, same-day window and disabled", () => {
   const at = iso => Date.parse(iso);
   const night = { enabled: true, start: 0, end: 7 };
@@ -320,4 +257,75 @@ test("owner-configurable quiet hours: custom window, same-day window and disable
   assert.equal(isVoiceQuietHours(at("2026-10-17T07:00:00.000Z"), noon), false);   // 15:00 Shanghai
   assert.equal(isVoiceQuietHours(at("2026-10-16T16:30:00.000Z"), { enabled: false, start: 22, end: 8 }), false);
   assert.equal(nextVoiceBoundaryMs(at("2026-10-17T04:30:00.000Z"), noon), 90 * 60_000);
+});
+
+test("announceScript speaks host-provided text once and does not change tweet wording", async () => {
+  const f = fixture(); f.enable();
+  assert.equal(f.voice.announceScript("alert-1", "  Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。  "), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, ["Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。"]);
+  assert.equal(f.resolved.length, 0);
+  f.speech.end();
+  assert.equal(f.voice.announceScript("alert-1", "Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。"), false);
+  await flush();
+  assert.equal(f.speech.calls.length, 1);
+  assert.equal(f.send(), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, [
+    "Flap 的示例玩法有新提醒。发现时间 2026-11-29 01:02:43 北京时间。",
+    "真实项目名称，A级。",
+  ]);
+  f.voice.destroy();
+});
+
+test("announceScript stays silent without a gesture and rejects empty or unsafe text", async () => {
+  const f = fixture();
+  assert.equal(f.voice.announceScript("alert-2", "Flap 有新提醒。"), false);
+  assert.equal(f.speech.calls.length, 0);
+  f.enable();
+  assert.equal(f.voice.announceScript("", "Flap 有新提醒。"), false);
+  assert.equal(f.voice.announceScript("alert-3", "   "), false);
+  assert.equal(f.voice.announceScript("alert-4", "\u202e反向文本"), false);
+  assert.equal(f.speech.calls.length, 0);
+  f.voice.destroy();
+});
+
+test("preferEnabledInSession turns the dock on in memory without writing the shared preference", () => {
+  const f = fixture();
+  assert.equal(f.voice.getSnapshot().enabled, false);
+  assert.equal(f.voice.getSnapshot().status, "off");
+  assert.equal(f.voice.preferEnabledInSession(), true);
+  assert.equal(f.voice.getSnapshot().enabled, true);
+  assert.equal(f.voice.getSnapshot().armed, false);
+  assert.equal(f.voice.getSnapshot().status, "locked");
+  assert.equal(f.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  f.voice.destroy();
+});
+
+test("enableFromGestureInSession arms without writing the shared preference", () => {
+  const f = fixture();
+  assert.equal(f.voice.enableFromGestureInSession(gesture), true);
+  assert.equal(f.voice.getSnapshot().enabled, true);
+  assert.equal(f.voice.getSnapshot().armed, true);
+  assert.equal(f.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  const otherPage = fixture({ storage: f.storage });
+  assert.equal(otherPage.voice.getSnapshot().enabled, false);
+  otherPage.voice.destroy();
+  f.voice.destroy();
+});
+
+test("revertSessionEnabledPreference restores off only when the session default was never armed", () => {
+  const idle = fixture();
+  idle.voice.preferEnabledInSession();
+  assert.equal(idle.voice.revertSessionEnabledPreference(), true);
+  assert.equal(idle.voice.getSnapshot().enabled, false);
+  assert.equal(idle.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  idle.voice.destroy();
+  const armed = fixture();
+  armed.voice.preferEnabledInSession();
+  armed.voice.enableFromGestureInSession(gesture);
+  assert.equal(armed.voice.revertSessionEnabledPreference(), false);
+  assert.equal(armed.voice.getSnapshot().enabled, true);
+  assert.equal(armed.storage.getItem(voicePreferenceKey(session.user_id)), null);
+  armed.voice.destroy();
 });

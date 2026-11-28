@@ -10,6 +10,7 @@ import { useTrackingVoice } from './tracking-voice';
 import {PublishedVoiceFeed} from '../lib/published-voice-feed';
 import {bindVoiceOwner} from '../lib/voice-browser-owner';
 import {VoiceTest} from './voice-test';
+import { flapVoicePagePolicy } from '../lib/flap-voice-preference';
 
 export {useSiteVoice} from './voice-context';
 
@@ -78,6 +79,8 @@ function Live({ session, onController }: { session: VoiceSession; onController:(
       const snapshot = controller.getSnapshot();
       // Page teardown clears the session; it is not a user's mute decision.
       if (snapshot.status === 'signed-out') return;
+      // A flap-page session default must not set or clear the shared opt-out flag.
+      if (flapVoicePagePolicy().sessionOnlyDefaultOn) { wasEnabled = snapshot.enabled; return; }
       const now = snapshot.enabled;
       if (wasEnabled && !now) set(optKey, '1'); else if (!wasEnabled && now) set(optKey, null);
       wasEnabled = now;
@@ -85,8 +88,11 @@ function Live({ session, onController }: { session: VoiceSession; onController:(
     const arm = (event: Event) => {
       if ((event.target as Element | null)?.closest?.('.ikun-voice-dock')) return;
       const s = controller.getSnapshot();
-      if (s.armed || get(optKey)) return;
-      controller.enableFromGesture(event);
+      if (s.armed) return;
+      const pageDefault = flapVoicePagePolicy().sessionOnlyDefaultOn;
+      if (get(optKey) && !pageDefault) return;
+      if (pageDefault) controller.enableFromGestureInSession(event);
+      else controller.enableFromGesture(event);
     };
     document.addEventListener('click', arm, true);
     return () => { document.removeEventListener('click', arm, true); unsubscribe(); };
@@ -95,7 +101,7 @@ function Live({ session, onController }: { session: VoiceSession; onController:(
     {controller && <div className="ikun-voice-dock" data-state={status}>
       {open && <div className="ikun-voice-panel"><VoiceTest controller={controller}/><VoiceControls controller={controller} subscriptions={subs} /></div>}
       <button type="button" className="ikun-voice-fab" aria-expanded={open} title="实时推文语音"
-        onClick={event => { if (status === 'locked') controller.enableFromGesture(event.nativeEvent); else setOpen(o => !o); }}>
+        onClick={event => { if (status === 'locked') { if (flapVoicePagePolicy().sessionOnlyDefaultOn) controller.enableFromGestureInSession(event.nativeEvent); else controller.enableFromGesture(event.nativeEvent); } else setOpen(o => !o); }}>
         {status === 'on' ? '🔊' : status === 'locked' ? '🔈' : '🔇'}<span className="ikun-voice-label">{status === 'on' ? ' 语音开' : status === 'locked' ? ' 点我恢复语音' : ' 语音关'}</span>
       </button>
     </div>}

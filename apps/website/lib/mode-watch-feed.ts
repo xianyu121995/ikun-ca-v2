@@ -1,14 +1,4 @@
 export const PENDING = "待核实";
-export const ANALYSIS_PENDING = "分析稍后补上";
-
-export function flapVoiceStorageKey(userId: string | null): string {
-  return `ikun.flap.voice.v1.${userId ? encodeURIComponent(userId) : "browser"}`;
-}
-
-/** Missing or unknown values stay on. Only an explicit saved "off" mutes this page. */
-export function flapVoiceEnabled(stored: string | null): boolean {
-  return stored !== "off";
-}
 
 export type FeedLoadReason = "unconfigured" | "missing" | "invalid";
 export type FeedLoad = { ok: true; feed: ModeWatchFeed } | { ok: false; reason: FeedLoadReason };
@@ -26,10 +16,16 @@ export interface ModeBrief {
   contract_addresses: string[];
 }
 
-export interface ModeAnalysis {
-  summary: string | null;
+
+export interface AiAnalysis {
+  status: string | null;
+  intro: string | null;
   innovation: string | null;
   participation: string | null;
+  change_judgment: string | null;
+  stage: string | null;
+  reason: string | null;
+  updated_at: string | null;
 }
 
 export interface ModeAlert {
@@ -38,7 +34,6 @@ export interface ModeAlert {
   platform: string | null;
   name: string | null;
   brief: ModeBrief | null;
-  analysis: ModeAnalysis;
   change: string | null;
   change_summary: string | null;
   summary: string | null;
@@ -59,6 +54,8 @@ export interface ModeAlert {
   saved_at: string | null;
   rules: string[];
   evidence: unknown[];
+  material: boolean | null;
+  ai_analysis: AiAnalysis | null;
   rest: Record<string, unknown>;
 }
 
@@ -96,8 +93,9 @@ export interface ModeCard {
   first_seen_at: string | null;
   first_source: string | null;
   first_evidence: unknown;
+  source_time: string | null;
   brief: ModeBrief | null;
-  analysis: ModeAnalysis;
+  ai_analysis: AiAnalysis | null;
   rest: Record<string, unknown>;
 }
 
@@ -108,7 +106,6 @@ export interface FeedSource {
   verified_live: boolean | null;
   last_ok: string | null;
   current_error: string | null;
-  platform: string | null;
 }
 
 export interface ModeWatchFeed {
@@ -219,67 +216,35 @@ function asChainId(value: unknown): string | number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : asString(value);
 }
 
+
+function parseAiAnalysis(value: unknown): AiAnalysis | null {
+  const row = asRecord(value);
+  if (!row) return null;
+  return {
+    status: asString(row.status),
+    intro: asString(row.intro),
+    innovation: asString(row.innovation),
+    participation: asString(row.participation),
+    change_judgment: asString(row.change_judgment),
+    stage: asString(row.stage),
+    reason: asString(row.reason),
+    updated_at: asString(row.updated_at),
+  };
+}
+
 const ALERT_KNOWN = new Set([
   "id", "mode_id", "platform", "name", "brief", "change", "change_summary", "summary", "priority",
   "stage", "stage_label", "verification_status", "first_seen_at", "first_source", "first_evidence",
   "official_url", "participation_url", "chain_id", "contract_addresses", "source_time", "observed_at",
-  "identified_at", "saved_at", "rules", "evidence", "analysis", "ai", "deepseek",
-  "ai_summary", "ai_brief", "ai_innovation", "ai_core_innovation", "ai_participation", "ai_participation_analysis",
+  "identified_at", "saved_at", "rules", "evidence", "material", "ai_analysis",
 ]);
-
-function isSecretKey(key: string): boolean {
-  return /api[_-]?key|secret|password|authorization|credential|access[_-]?token/i.test(key);
-}
-
-function stripSecrets(value: unknown, depth = 0): unknown {
-  if (depth > 4 || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(item => stripSecrets(item, depth + 1));
-  const next: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (isSecretKey(key)) continue;
-    next[key] = stripSecrets(item, depth + 1);
-  }
-  return next;
-}
 
 function leftover(row: Record<string, unknown>, known: Set<string>): Record<string, unknown> {
   const rest: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
-    if (known.has(key) || isSecretKey(key)) continue;
-    rest[key] = stripSecrets(value) as typeof value;
+    if (!known.has(key)) rest[key] = value;
   }
   return rest;
-}
-
-function safeAnalysisText(value: unknown): string | null {
-  const text = prose(value);
-  if (!text || /sk-[A-Za-z0-9]{8,}/.test(text) || /api[_-]?key\s*[:=]/i.test(text)) return null;
-  return text;
-}
-
-function readAnalysis(row: Record<string, unknown>): ModeAnalysis {
-  const nested = asRecord(row.analysis) || asRecord(row.ai) || asRecord(row.deepseek);
-  const fromNested = (keys: string[]) => {
-    if (!nested) return null;
-    for (const key of keys) {
-      if (isSecretKey(key)) continue;
-      const text = safeAnalysisText(nested[key]);
-      if (text) return text;
-    }
-    return null;
-  };
-  const fromRow = (keys: string[]) => {
-    for (const key of keys) {
-      const text = safeAnalysisText(row[key]);
-      if (text) return text;
-    }
-    return null;
-  };
-  return {
-    summary: fromNested(["summary", "brief", "play_summary"]) ?? fromRow(["ai_summary", "ai_brief"]),
-    innovation: fromNested(["innovation", "core_innovation", "core"]) ?? fromRow(["ai_innovation", "ai_core_innovation"]),
-    participation: fromNested(["participation", "participation_analysis", "how_to_join"]) ?? fromRow(["ai_participation", "ai_participation_analysis"]),
-  };
 }
 
 function parseAlert(value: unknown): ModeAlert | null {
@@ -311,7 +276,8 @@ function parseAlert(value: unknown): ModeAlert | null {
     saved_at: asString(row.saved_at),
     rules: asStringList(row.rules),
     evidence: Array.isArray(row.evidence) ? row.evidence : [],
-    analysis: readAnalysis(row),
+    material: typeof row.material === "boolean" ? row.material : null,
+    ai_analysis: parseAiAnalysis(row.ai_analysis),
     rest: leftover(row, ALERT_KNOWN),
   };
 }
@@ -334,8 +300,7 @@ const MODE_KNOWN = new Set([
   "participation_limit", "open_at", "close_at", "distribution_rules", "claim_rules", "unlock_rules", "sell_rules",
   "refund_rules", "chain_id", "contract_addresses", "abi_source", "participation_url", "official_url",
   "research_links", "pending_questions", "evidence_timeline", "last_updated_at", "first_seen_at", "first_source",
-  "first_evidence", "brief", "analysis", "ai", "deepseek",
-  "ai_summary", "ai_brief", "ai_innovation", "ai_core_innovation", "ai_participation", "ai_participation_analysis",
+  "first_evidence", "source_time", "brief", "ai_analysis",
 ]);
 
 function parseMode(value: unknown): ModeCard | null {
@@ -377,8 +342,9 @@ function parseMode(value: unknown): ModeCard | null {
     first_seen_at: asString(row.first_seen_at),
     first_source: asString(row.first_source),
     first_evidence: row.first_evidence ?? null,
+    source_time: asString(row.source_time),
     brief: parseBrief(row.brief),
-    analysis: readAnalysis(row),
+    ai_analysis: parseAiAnalysis(row.ai_analysis),
     rest: leftover(row, MODE_KNOWN),
   };
 }
@@ -395,7 +361,6 @@ function parseSources(value: unknown): FeedSource[] {
         verified_live: asBoolean(row.verified_live),
         last_ok: asString(row.last_ok),
         current_error: asString(row.current_error) || asString(row.error),
-        platform: asString(row.platform),
       };
     }).filter((item): item is FeedSource => item !== null);
   }
@@ -410,10 +375,27 @@ function parseSources(value: unknown): FeedSource[] {
       verified_live: asBoolean(row.verified_live),
       last_ok: asString(row.last_ok),
       current_error: asString(row.current_error) || asString(row.error),
-      platform: asString(row.platform),
     };
   });
 }
+
+
+const STATUS_ORDER = ["正常", "部分成功", "失败", "未启用", "待核实"] as const;
+
+export function sourceStatusSummary(sources: Array<Pick<FeedSource, "enabled" | "status">>): string {
+  if (!sources.length) return `来源状态${PENDING}`;
+  const counts = new Map<string, number>();
+  for (const source of sources) {
+    const label = sourceStatusView(source).label;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  const parts = STATUS_ORDER.filter(label => counts.get(label)).map(label => `${label} ${counts.get(label)}`);
+  for (const [label, count] of counts) {
+    if (!STATUS_ORDER.includes(label as (typeof STATUS_ORDER)[number])) parts.push(`${label} ${count}`);
+  }
+  return `共 ${sources.length} 项：${parts.join("，")}`;
+}
+
 
 export function parseModeWatchFeed(value: unknown): ModeWatchFeed | null {
   const row = asRecord(value);
@@ -442,213 +424,145 @@ export function discoveryTime(value: { first_seen_at?: string | null } | null | 
   return formatBeijing(value?.first_seen_at ?? null);
 }
 
-export interface PublicField { label: string; text: string; href?: string }
-export interface PublicCard { title: string; needsConfirmation: boolean; fields: PublicField[]; evidenceBody: string | null }
+export type PlatformFilter = "all" | "Flap" | "Four.meme";
 
-const CONFIRMED_STATUS = new Set(["verified", "confirmed", "已核实", "已确认"]);
-const SPOKEN_CHANGES = new Set(["unknown_mode", "new_mode", "stage_change", "mechanism_change", "new_mechanism"]);
-const SILENT_CHANGES = new Set(["new_rule", "rule_change", "rule_update", "config_change", "template_change", "param_change", "parameter_change", "text_change", "copy_change", "new_token", "token_issued"]);
-const PARAM_FIELDS: Array<{ keys: string[]; label: string; withValue: boolean }> = [
-  { keys: ["raisedAmount", "raised_amount"], label: "募集金额", withValue: true },
-  { keys: ["supply", "totalSupply", "total_supply"], label: "供应量", withValue: true },
-  { keys: ["saleAmount", "sales", "sale_count", "sellAmount"], label: "销售数量", withValue: true },
-  { keys: ["creationFee", "createFee", "creation_fee"], label: "创建费用", withValue: true },
-  { keys: ["whitelist", "white_list", "whiteList"], label: "白名单", withValue: false },
+export const PLATFORM_FILTERS: ReadonlyArray<{ value: PlatformFilter; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "Flap", label: "Flap" },
+  { value: "Four.meme", label: "Four.meme" },
 ];
 
-function hasHan(text: string): boolean {
-  return /\p{Script=Han}/u.test(text);
-}
-
-function isInternalToken(text: string): boolean {
-  return /^(?:new_rule|new_mode|unknown_mode|stage_change|mechanism_change|new_mechanism|rule_change|rule_update|config_change|template_change|new_token|token_issued|verified|unverified|pending|signal|P[0-2])$/i.test(text.trim());
-}
-
-function isJsonLike(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return true;
-  if (/"[A-Za-z0-9_]+"\s*:/.test(trimmed)) return true;
-  return trimmed.includes("...") && /[{["]/.test(trimmed);
-}
-
-function prose(value: unknown): string | null {
-  const text = asString(value)?.replace(/\s+/g, " ").trim();
-  if (!text || isInternalToken(text) || isJsonLike(text)) return null;
-  return text;
-}
-
-function chineseProse(value: unknown): string | null {
-  const text = prose(value);
-  return text && hasHan(text) ? text : null;
-}
-
-function pickDescription(values: unknown[]): string | null {
-  const texts = values.map(prose).filter((item): item is string => item !== null);
-  return texts.find(hasHan) ?? texts[0] ?? null;
-}
-
-function usableTime(value: unknown): string | null {
-  const formatted = formatBeijing(value);
-  return formatted === PENDING ? null : formatted;
-}
-
-function needsConfirmation(status: string | null | undefined): boolean {
-  const text = (status ?? "").trim().toLowerCase();
-  return !CONFIRMED_STATUS.has(text);
-}
-
-function scalar(value: unknown): string | null {
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  const text = prose(value);
-  return text && text.length <= 80 ? text : null;
-}
-
-function parameterChange(rest: Record<string, unknown>): string | null {
-  const parts: string[] = [];
-  for (const field of PARAM_FIELDS) {
-    const key = field.keys.find(name => rest[name] !== undefined && rest[name] !== null && rest[name] !== "");
-    if (!key) continue;
-    const value = scalar(rest[key]);
-    parts.push(field.withValue && value ? `${field.label}调整为 ${value}` : `${field.label}有调整`);
-  }
-  return parts.length ? parts.join("；") : null;
-}
-
-function networkName(rest: Record<string, unknown>): string | null {
-  for (const key of ["network", "chain_name", "chain"]) {
-    const text = prose(rest[key]);
-    if (text && !/^\d+$/.test(text)) return text;
-  }
-  return null;
-}
-
-function contractText(values: string[]): string | null {
-  const rows = values.map(item => item.trim()).filter(item => item.length > 0);
-  return rows.length ? rows.join("、") : null;
-}
-
-function evidenceLink(values: unknown[]): string | null {
+function firstPresent(...values: Array<string | null | undefined>): string | null {
   for (const value of values) {
-    const href = safeHref(value);
-    if (href) return href;
-    const row = asRecord(value);
-    if (row) {
-      const nested = evidenceLink([row.url, row.href, row.link, row.first_evidence_url, row.official_url]);
-      if (nested) return nested;
-    }
-    if (Array.isArray(value)) {
-      const nested = evidenceLink(value);
-      if (nested) return nested;
-    }
+    if (typeof value === "string" && value.trim()) return value.trim();
   }
   return null;
 }
 
-function evidenceBody(values: unknown[], link: string | null, summary: string | null): string | null {
-  const found: string[] = [];
-  const visit = (value: unknown, depth: number) => {
-    if (depth > 3 || found.length > 4) return;
-    const text = prose(value);
-    if (text && text !== link && text !== summary && !safeHref(text) && !found.includes(text)) found.push(text);
-    const row = asRecord(value);
-    if (row) for (const key of ["description", "text", "body", "excerpt", "content"]) visit(row[key], depth + 1);
-    if (Array.isArray(value)) for (const item of value) visit(item, depth + 1);
-  };
-  for (const value of values) visit(value, 0);
-  return found.length ? found.join("\n") : null;
+export function itemPlatform(item: { platform?: string | null; brief?: { platform?: string | null } | null }): string | null {
+  return firstPresent(item.brief?.platform, item.platform);
 }
 
-function pushField(fields: PublicField[], label: string, text: string | null, href?: string | null) {
-  if (!text) return;
-  fields.push(href ? { label, text, href } : { label, text });
+export function matchesPlatformFilter(item: { platform?: string | null; brief?: { platform?: string | null } | null }, filter: PlatformFilter): boolean {
+  if (filter === "all") return true;
+  const platform = itemPlatform(item);
+  return platform !== null && platform.toLowerCase() === filter.toLowerCase();
 }
 
-function originalSummary(summary: string | null, rest: Record<string, unknown>, mechanism: string | null | undefined): string | null {
-  return pickDescription([rest.summary_zh, rest.description_zh, rest.official_description_zh, summary, rest.official_description, rest.description, mechanism]);
-}
-
-function withAnalysis(fields: PublicField[], analysis: ModeAnalysis, original: string | null) {
-  if (analysis.summary) pushField(fields, "AI 玩法简介", analysis.summary);
-  else if (original) pushField(fields, "原始简介", original);
-  if (analysis.innovation) pushField(fields, "AI 核心创新分析", analysis.innovation);
-  if (analysis.participation) pushField(fields, "AI 参与方式分析", analysis.participation);
-  if (!analysis.summary || !analysis.innovation || !analysis.participation) pushField(fields, "初步分析", ANALYSIS_PENDING);
-}
-
-export function presentAlert(alert: ModeAlert): PublicCard {
-  const fields: PublicField[] = [];
-  pushField(fields, "平台", prose(alert.platform ?? alert.brief?.platform));
-  pushField(fields, "发现时间", usableTime(alert.brief?.first_seen_at ?? alert.first_seen_at));
-  pushField(fields, "当前阶段", chineseProse(alert.stage_label ?? alert.brief?.stage_label));
-  withAnalysis(fields, alert.analysis, originalSummary(alert.summary, alert.rest, alert.brief?.mechanism));
-  return {
-    title: prose(alert.brief?.name ?? alert.name) ?? "未命名玩法",
-    needsConfirmation: needsConfirmation(alert.verification_status ?? alert.brief?.verification_status),
-    fields,
-    evidenceBody: null,
-  };
-}
-
-export function presentMode(mode: ModeCard): PublicCard {
-  const fields: PublicField[] = [];
-  pushField(fields, "平台", prose(mode.platform ?? mode.brief?.platform));
-  pushField(fields, "发现时间", usableTime(mode.first_seen_at ?? mode.brief?.first_seen_at));
-  pushField(fields, "当前阶段", chineseProse(mode.stage_label ?? mode.brief?.stage_label));
-  withAnalysis(fields, mode.analysis, originalSummary(mode.summary, mode.rest, mode.brief?.mechanism));
-  return {
-    title: prose(mode.name ?? mode.brief?.name) ?? "未命名玩法",
-    needsConfirmation: needsConfirmation(mode.verification_status ?? mode.brief?.verification_status),
-    fields,
-    evidenceBody: null,
-  };
-}
-
-/** Voice covers a new mode, a substantive mechanism change, or a real stage change. Ordinary parameter edits stay silent. */
-export function shouldAnnounceAlert(alert: ModeAlert): boolean {
-  const change = (alert.change ?? "").trim().toLowerCase();
-  if (SPOKEN_CHANGES.has(change)) return true;
-  if (!change || SILENT_CHANGES.has(change)) return false;
+// Live sources have no platform field. Attribute only by source names already seen on the feed; unattributed names stay in 全部.
+export function matchesSourceFilter(source: { name: string }, filter: PlatformFilter): boolean {
+  if (filter === "all") return true;
+  const name = source.name.trim().toLowerCase();
+  if (filter === "Flap") {
+    return name.startsWith("flap-") || name.startsWith("github:flap-sh/") || name.startsWith("x-flap");
+  }
+  if (filter === "Four.meme") {
+    return name.startsWith("four-") || name.startsWith("github:four-meme-community/") || name.startsWith("openfour-") || name.startsWith("x-four") || name.startsWith("x-openfour");
+  }
   return false;
 }
 
+const FIRST_SEEN_CHANGES = new Set(["unknown_mode", "new_mode"]);
+const ORDINARY_PARAM_RE = /raisedAmount|saleAmount|totalSupply|createFee|decimals|symbolAddress/;
+const MECHANISM_RE = /isRwa|tradeTax|buyTax|sellTax|taxRate|eligibility|allocation|refund|schema|RWA|税率|准入|模块|发射机制|参与方式|分配规则|退款规则|白名单准入/;
+
+export const CHAIN_NAMES: Record<string, string> = {
+  "1": "Ethereum",
+  "56": "BSC",
+  "97": "BSC 测试网",
+  "143": "Monad",
+  "196": "X Layer",
+  "8453": "Base",
+  "4663": "Robinhood",
+  "46630": "Robinhood 测试网",
+  "6714": "Anubis",
+};
+
+function changeKey(alert: { change?: string | null }): string {
+  return (alert.change || "").trim().toLowerCase();
+}
+
+function lookupText(alert: ModeAlert): string {
+  return `${alert.change_summary || ""} ${alert.summary || ""}`;
+}
+
+export function isOrdinaryParamAlert(alert: ModeAlert): boolean {
+  if (changeKey(alert) !== "new_rule") return false;
+  if (alert.material === true) return false;
+  if (alert.material === false) return true;
+  const text = lookupText(alert);
+  if (MECHANISM_RE.test(text)) return false;
+  return ORDINARY_PARAM_RE.test(text) || /template_config/.test(text);
+}
+
+export function isDefaultAlert(alert: ModeAlert): boolean {
+  const change = changeKey(alert);
+  if (FIRST_SEEN_CHANGES.has(change) || change === "stage_change") return true;
+  if (change === "new_rule") return !isOrdinaryParamAlert(alert);
+  return false;
+}
+
+export function isSpeakableAlert(alert: ModeAlert): boolean {
+  return isDefaultAlert(alert);
+}
+
+export function chineseStage(value: string | null | undefined): string | null {
+  const text = firstPresent(value);
+  if (!text) return null;
+  if (!/[\u4e00-\u9fff]/.test(text) && /^[a-z][a-z0-9_]*$/i.test(text)) return null;
+  return text;
+}
+
+export function officialIntro(alert: { summary?: string | null; brief?: { mechanism?: string | null } | null; name?: string | null }): string | null {
+  const mechanism = firstPresent(alert.brief?.mechanism);
+  const summary = firstPresent(alert.summary);
+  const pick = [mechanism, summary].filter((item): item is string => Boolean(item));
+  for (const item of pick) {
+    if (/^[^。]{0,20}涉及[^。]{1,40}。$/.test(item)) continue;
+    return item;
+  }
+  return pick[0] || null;
+}
+
+export function changeHighlight(alert: ModeAlert): string | null {
+  const change = changeKey(alert);
+  const summary = firstPresent(alert.change_summary);
+  if (summary && !/[{}\[\]]/.test(summary) && !/template_config/.test(summary)) {
+    return summary.replace(/^业务规则字段发生变化。\s*/, "") || summary;
+  }
+  if (FIRST_SEEN_CHANGES.has(change)) return change === "unknown_mode" ? "发现待确认新玩法" : "发现新玩法";
+  if (change === "stage_change") {
+    const stage = chineseStage(alert.brief?.stage_label ?? alert.stage_label);
+    return stage ? `阶段变为${stage}` : "阶段发生变化";
+  }
+  return null;
+}
+
+export function networkName(chainId: string | number | null | undefined): string | null {
+  if (chainId === null || chainId === undefined || chainId === "") return null;
+  return CHAIN_NAMES[String(chainId)] || null;
+}
+
+export function evidenceLink(alert: ModeAlert): string | null {
+  const fromProof = alert.first_evidence && typeof alert.first_evidence === "object" && "url" in (alert.first_evidence as object)
+    ? asString((alert.first_evidence as { url?: unknown }).url)
+    : null;
+  return firstPresent(alert.official_url, alert.brief?.first_evidence_url, fromProof, alert.participation_url && null);
+}
+
+export function isPendingClue(alert: { change?: string | null; verification_status?: string | null; brief?: { verification_status?: string | null } | null }): boolean {
+  const change = changeKey(alert);
+  const status = (alert.brief?.verification_status || alert.verification_status || "").trim().toLowerCase();
+  return change === "unknown_mode" || status === "pending" || status === "unconfirmed";
+}
+
 export function alertSpeechText(alert: ModeAlert): string | null {
-  if (!shouldAnnounceAlert(alert)) return null;
-  const card = presentAlert(alert);
-  const stage = card.fields.find(field => field.label === "当前阶段")?.text;
-  if (card.title === "未命名玩法" && !stage) return null;
-  return stage ? `${card.title} · ${stage}` : card.title;
-}
-
-export type PlatformFilter = "all" | "flap" | "four";
-
-/** Bucket a feed platform string. Only exact Flap / Four.meme values match; everything else stays out of those filters. */
-export function platformBucket(value: string | null | undefined): "flap" | "four" | "other" {
-  const text = (value ?? "").trim().toLowerCase().replace(/[\s._-]+/g, "");
-  if (text === "flap") return "flap";
-  if (text === "fourmeme") return "four";
-  return "other";
-}
-
-export function matchesPlatformFilter(platform: string | null | undefined, filter: PlatformFilter): boolean {
-  if (filter === "all") return true;
-  return platformBucket(platform) === filter;
-}
-
-export function alertPlatform(alert: Pick<ModeAlert, "platform" | "brief">): string | null {
-  return alert.platform ?? alert.brief?.platform ?? null;
-}
-
-export function modePlatform(mode: Pick<ModeCard, "platform" | "brief">): string | null {
-  return mode.platform ?? mode.brief?.platform ?? null;
-}
-
-export function sourceMatchesFilter(source: FeedSource, filter: PlatformFilter): boolean {
-  if (filter === "all") return true;
-  const fromField = platformBucket(source.platform);
-  if (fromField !== "other") return fromField === filter;
-  const name = source.name.trim().toLowerCase();
-  if (filter === "flap") return /^flap(?:[^a-z]|$)/.test(name);
-  return /^four(?:[^a-z]|$)/.test(name);
+  if (!isSpeakableAlert(alert)) return null;
+  const name = firstPresent(alert.brief?.name, alert.name);
+  if (!name) return null;
+  const stage = chineseStage(alert.brief?.stage_label ?? alert.stage_label);
+  const text = stage ? `${name} · ${stage}` : name;
+  return text.replace(/\s+/g, " ").trim() || null;
 }
 
 export function createAlertVoiceGate() {
@@ -667,7 +581,7 @@ export function createAlertVoiceGate() {
         const id = alert.id as string;
         if (seen.has(id)) continue;
         seen.add(id);
-        if (shouldAnnounceAlert(alert)) fresh.push(alert);
+        fresh.push(alert);
       }
       return fresh;
     },

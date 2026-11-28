@@ -3,7 +3,7 @@ import { publishedVoice, candidateFromFrame, DEFAULT_QUIET_HOURS, isSubscription
 import { loadVoicePreferences, saveVoicePreferences, voicePreferenceKey, type VoicePreferences } from "./preferences.js";
 
 const systemClock: VoiceClock = { now: Date.now, monotonic: () => performance.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) };
-interface Pending { candidate: VoiceCandidate; expires: number; metadata?: {project_name: string; rating: "S" | "A" | "B"} }
+interface Pending { candidate: VoiceCandidate; expires: number; metadata?: {project_name: string; rating: "S" | "A" | "B"}; script?: string }
 interface Job extends Pending { generation: number; abort: AbortController; timer: unknown; phase: "resolving" | "starting" | "speaking" }
 
 /** One instance per logged-in browser page. It never creates a feed, fetches metadata or stores event data. */
@@ -151,6 +151,24 @@ export class TrackingVoiceController {
     if (!this.permitted(this.now()) || this.preferences.disabled.has(candidate.subscription_id) || arrived < this.notBefore || this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
     this.queue.push({ candidate, expires: arrived + VOICE_LIMITS.ttlMs }); this.pump(); this.publish(); return true;
   }
+  /**
+   * Speak one already-written line, such as a FLAP/FOURMEME alert.
+   * Hunter project voice still goes through consume/consumePublished and is the only path that resolves project metadata.
+   * The same armed session, quiet hours, and queue are used. A repeated id is ignored. Calls made while voice is off are remembered and not replayed later.
+   */
+  announceScript(id: string, text: string): boolean {
+    if (this.disposed || !this.session) return false;
+    if (typeof id !== "string" || id.length < 1 || id.length > 200 || /[\s\u0000-\u001f\u007f]/u.test(id)) return false;
+    const script = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+    if (!script || script.length > 800) return false;
+    const arrived = this.elapsed();
+    this.tick();
+    const key = `ff:${id}`;
+    const candidate: VoiceCandidate = { event_id: key, activity_id: key, subscription_id: "ff-alert", project_id: "ff-alert" };
+    if (!Number.isFinite(arrived) || !this.remember(candidate, arrived)) return false;
+    if (!this.permitted(this.now()) || arrived < this.notBefore || this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
+    this.queue.push({ candidate, expires: arrived + VOICE_LIMITS.ttlMs, script }); this.pump(); this.publish(); return true;
+  }
   /** Feed intake, after initial-list suppression and cross-tab coordination by the authenticated host. */
   consumePublished(value: unknown, identity: VoiceIdentity, arrivedAt?: number): boolean {
     if (this.disposed || !this.same(identity)) return false;
@@ -178,6 +196,22 @@ export class TrackingVoiceController {
     if (!next || next.expires <= this.elapsed()) return;
     const job: Job = { ...next, abort: new AbortController(), generation: this.generation, phase: "resolving", timer: undefined };
     this.active = job;
+    if (job.script) {
+      job.phase = "starting";
+      job.timer = this.clock.setTimeout(() => this.fail(job), VOICE_LIMITS.speechMs);
+      this.publish();
+      try {
+        this.options.speech.speak(job.script, {
+          start: () => {
+            if (!this.current(job)) return;
+            if (!this.permitted(this.now()) || job.expires <= this.elapsed()) { this.dropAll(); this.publish(); return; }
+            job.phase = "speaking"; this.publish();
+          },
+          end: () => this.finish(job), error: () => this.fail(job),
+        });
+      } catch { this.fail(job); }
+      return;
+    }
     job.timer = this.clock.setTimeout(() => this.finish(job), Math.min(VOICE_LIMITS.metadataMs, job.expires - this.elapsed()));
     const context = Object.freeze({ ...this.session, signal: job.abort.signal });
     Promise.resolve().then(() => this.current(job) ? job.metadata ?? this.options.resolveMetadata(job.candidate, context) : null).then(value => {

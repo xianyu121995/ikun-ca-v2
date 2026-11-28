@@ -247,6 +247,49 @@ test("browser lifecycle cancels pagehide/freeze, reloads personal storage, and d
   f.voice.setStreamConnected(true, session); f.enable(); const event = new Event("storage"); event.key = voicePreferenceKey(session.user_id); target.dispatchEvent(event); assert.equal(f.voice.getSnapshot().armed, false); cleanup(); assert.equal(f.voice.getSnapshot().status, "signed-out"); assert.equal(f.clock.timers.size, 0);
 });
 
+test("mode-watch scripts speak on the shared controller without resolving hunter metadata", async () => {
+  const f = fixture(); f.enable();
+  assert.equal(f.voice.announceScript("alert-1", "Flap的示例玩法有新提醒。阶段开放参与。机制待核实。发现时间 2026-11-28 15:00:00 北京时间。"), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, ["Flap的示例玩法有新提醒。阶段开放参与。机制待核实。发现时间 2026-11-28 15:00:00 北京时间。"]);
+  assert.equal(f.resolved.length, 0);
+  assert.equal(f.voice.announceScript("alert-1", "同一条不再读"), false);
+  f.speech.end();
+  assert.equal(f.send(), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, ["Flap的示例玩法有新提醒。阶段开放参与。机制待核实。发现时间 2026-11-28 15:00:00 北京时间。", "真实项目名称，A级。"]);
+  assert.equal(f.resolved.length, 1);
+  f.voice.destroy();
+});
+test("a mode-watch script waits behind hunter speech and a muted hunter subscription does not block it", async () => {
+  const f = fixture(); f.enable(); f.send(); await flush();
+  assert.equal(f.voice.announceScript("alert-9", "后到的提醒。发现时间 2026-11-28 15:00:00 北京时间。"), true);
+  assert.deepEqual(f.speech.calls, ["真实项目名称，A级。"]);
+  f.speech.end(); await flush();
+  assert.equal(f.speech.calls[1], "后到的提醒。发现时间 2026-11-28 15:00:00 北京时间。");
+  f.speech.end();
+  f.voice.setSubscriptionEnabled("sub_" + uuid(1), false);
+  assert.equal(f.voice.announceScript("alert-3", "订阅静音后仍播报。发现时间 2026-11-28 16:00:00 北京时间。"), true);
+  await flush();
+  assert.equal(f.speech.calls.at(-1), "订阅静音后仍播报。发现时间 2026-11-28 16:00:00 北京时间。");
+  assert.equal(f.resolved.length, 1);
+  f.voice.destroy();
+});
+test("mode-watch scripts stay silent while voice is off and are not replayed after it is enabled", async () => {
+  const f = fixture();
+  assert.equal(f.voice.announceScript("alert-1", "不应播报"), false);
+  await flush();
+  assert.equal(f.speech.calls.length, 0);
+  assert.equal(f.resolved.length, 0);
+  f.enable();
+  assert.equal(f.voice.announceScript("alert-1", "不应播报"), false);
+  await flush();
+  assert.equal(f.speech.calls.length, 0);
+  assert.equal(f.send(), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, ["真实项目名称，A级。"]);
+  f.voice.destroy();
+});
 test("owner-configurable quiet hours: custom window, same-day window and disabled", () => {
   const at = iso => Date.parse(iso);
   const night = { enabled: true, start: 0, end: 7 };

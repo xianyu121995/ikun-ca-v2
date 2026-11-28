@@ -1,0 +1,30 @@
+.ff-page .ff-board { display: flex; flex-direction: column; gap: 16px; padding: 8px 4px 32px; }
+.ff-page .ff-title { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
+.ff-page .ff-lead, .ff-page .ff-note, .ff-page .ff-meta { color: var(--ik-secondary); }
+.ff-page .ff-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.ff-page .ff-filters button { min-height: 32px; padding: 0 12px; border: 1px solid var(--ik-border); border-radius: 999px; background: transparent; color: var(--ik-secondary); cursor: pointer; }
+.ff-page .ff-filters button[aria-pressed="true"] { background: var(--ik-info-bg); color: var(--ik-text); border-color: var(--ik-info); }
+.ff-page .ff-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.ff-page .ff-sources ul, .ff-page .ff-timeline, .ff-page .ff-grid, .ff-page .ff-brief { margin: 0; padding: 0; list-style: none; }
+.ff-page .ff-sources ul, .ff-page .ff-modes, .ff-page .ff-alerts { display: flex; flex-direction: column; gap: 12px; }
+.ff-page .ff-sources li, .ff-page .ff-timeline li { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; padding: 10px 12px; border: 1px solid var(--ik-border); border-radius: 10px; background: var(--ik-panel); }
+.ff-page .ff-grid, .ff-page .ff-brief { display: grid; grid-template-columns: minmax(96px, 180px) 1fr; gap: 8px 12px; }
+.ff-page .ff-field { display: contents; }
+.ff-page .ff-field dt { color: var(--ik-muted); }
+.ff-page .ff-field dd { margin: 0; overflow-wrap: anywhere; }
+.ff-page .ff-field ul { margin: 0; padding-left: 18px; }
+.ff-page h2 { margin: 8px 0 0; font-size: 18px; }
+.ff-page h3 { margin: 12px 0 8px; font-size: 15px; }
+.ff-page .ff-error { color: var(--ik-danger, #c45c5c); overflow-wrap: anywhere; }
+.ff-page .ff-card { margin: 0; }
+/* <details> must stay display:block. display:flex on the element itself stops it from opening. */
+.ff-page .ff-alert, .ff-page .ff-card-wrap, .ff-page .ff-sources { display: block; margin: 0; padding: 0; border: 1px solid var(--ik-border); border-radius: 10px; background: var(--ik-panel); }
+.ff-page .ff-alert summary, .ff-page .ff-card-summary, .ff-page .ff-sources > summary { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; padding: 10px 12px; cursor: pointer; list-style: none; }
+.ff-page .ff-alert summary::-webkit-details-marker, .ff-page .ff-card-summary::-webkit-details-marker, .ff-page .ff-sources > summary::-webkit-details-marker { display: none; }
+.ff-page .ff-sources > summary::before { content: "▸"; color: var(--ik-secondary); }
+.ff-page .ff-sources[open] > summary::before { content: "▾"; }
+.ff-page .ff-sources > summary h2 { margin: 0; }
+.ff-page .ff-sources ul, .ff-page .ff-sources .ff-note { margin: 0 12px 12px; }
+.ff-page .ff-detail { padding: 0 12px 14px; }
+.ff-page .ff-card-title { font-weight: 700; }
+.ff-page .ff-card-wrap .ff-card { border: 0; box-shadow: none; background: transparent; }

@@ -1,4 +1,5 @@
 export const PENDING = "待核实";
+export const ANALYSIS_PENDING = "分析稍后补上";
 
 export type FeedLoadReason = "unconfigured" | "missing" | "invalid";
 export type FeedLoad = { ok: true; feed: ModeWatchFeed } | { ok: false; reason: FeedLoadReason };
@@ -16,12 +17,19 @@ export interface ModeBrief {
   contract_addresses: string[];
 }
 
+export interface ModeAnalysis {
+  summary: string | null;
+  innovation: string | null;
+  participation: string | null;
+}
+
 export interface ModeAlert {
   id: string | null;
   mode_id: string | null;
   platform: string | null;
   name: string | null;
   brief: ModeBrief | null;
+  analysis: ModeAnalysis;
   change: string | null;
   change_summary: string | null;
   summary: string | null;
@@ -80,6 +88,7 @@ export interface ModeCard {
   first_source: string | null;
   first_evidence: unknown;
   brief: ModeBrief | null;
+  analysis: ModeAnalysis;
   rest: Record<string, unknown>;
 }
 
@@ -205,15 +214,63 @@ const ALERT_KNOWN = new Set([
   "id", "mode_id", "platform", "name", "brief", "change", "change_summary", "summary", "priority",
   "stage", "stage_label", "verification_status", "first_seen_at", "first_source", "first_evidence",
   "official_url", "participation_url", "chain_id", "contract_addresses", "source_time", "observed_at",
-  "identified_at", "saved_at", "rules", "evidence",
+  "identified_at", "saved_at", "rules", "evidence", "analysis", "ai", "deepseek",
+  "ai_summary", "ai_brief", "ai_innovation", "ai_core_innovation", "ai_participation", "ai_participation_analysis",
 ]);
+
+function isSecretKey(key: string): boolean {
+  return /api[_-]?key|secret|password|authorization|credential|access[_-]?token/i.test(key);
+}
+
+function stripSecrets(value: unknown, depth = 0): unknown {
+  if (depth > 4 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(item => stripSecrets(item, depth + 1));
+  const next: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (isSecretKey(key)) continue;
+    next[key] = stripSecrets(item, depth + 1);
+  }
+  return next;
+}
 
 function leftover(row: Record<string, unknown>, known: Set<string>): Record<string, unknown> {
   const rest: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
-    if (!known.has(key)) rest[key] = value;
+    if (known.has(key) || isSecretKey(key)) continue;
+    rest[key] = stripSecrets(value) as typeof value;
   }
   return rest;
+}
+
+function safeAnalysisText(value: unknown): string | null {
+  const text = prose(value);
+  if (!text || /sk-[A-Za-z0-9]{8,}/.test(text) || /api[_-]?key\s*[:=]/i.test(text)) return null;
+  return text;
+}
+
+function readAnalysis(row: Record<string, unknown>): ModeAnalysis {
+  const nested = asRecord(row.analysis) || asRecord(row.ai) || asRecord(row.deepseek);
+  const fromNested = (keys: string[]) => {
+    if (!nested) return null;
+    for (const key of keys) {
+      if (isSecretKey(key)) continue;
+      const text = safeAnalysisText(nested[key]);
+      if (text) return text;
+    }
+    return null;
+  };
+  const fromRow = (keys: string[]) => {
+    for (const key of keys) {
+      const text = safeAnalysisText(row[key]);
+      if (text) return text;
+    }
+    return null;
+  };
+  return {
+    summary: fromNested(["summary", "brief", "play_summary"]) ?? fromRow(["ai_summary", "ai_brief"]),
+    innovation: fromNested(["innovation", "core_innovation", "core"]) ?? fromRow(["ai_innovation", "ai_core_innovation"]),
+    participation: fromNested(["participation", "participation_analysis", "how_to_join"]) ?? fromRow(["ai_participation", "ai_participation_analysis"]),
+  };
 }
 
 function parseAlert(value: unknown): ModeAlert | null {
@@ -245,6 +302,7 @@ function parseAlert(value: unknown): ModeAlert | null {
     saved_at: asString(row.saved_at),
     rules: asStringList(row.rules),
     evidence: Array.isArray(row.evidence) ? row.evidence : [],
+    analysis: readAnalysis(row),
     rest: leftover(row, ALERT_KNOWN),
   };
 }
@@ -267,7 +325,8 @@ const MODE_KNOWN = new Set([
   "participation_limit", "open_at", "close_at", "distribution_rules", "claim_rules", "unlock_rules", "sell_rules",
   "refund_rules", "chain_id", "contract_addresses", "abi_source", "participation_url", "official_url",
   "research_links", "pending_questions", "evidence_timeline", "last_updated_at", "first_seen_at", "first_source",
-  "first_evidence", "brief",
+  "first_evidence", "brief", "analysis", "ai", "deepseek",
+  "ai_summary", "ai_brief", "ai_innovation", "ai_core_innovation", "ai_participation", "ai_participation_analysis",
 ]);
 
 function parseMode(value: unknown): ModeCard | null {
@@ -310,6 +369,7 @@ function parseMode(value: unknown): ModeCard | null {
     first_source: asString(row.first_source),
     first_evidence: row.first_evidence ?? null,
     brief: parseBrief(row.brief),
+    analysis: readAnalysis(row),
     rest: leftover(row, MODE_KNOWN),
   };
 }
@@ -494,51 +554,43 @@ function pushField(fields: PublicField[], label: string, text: string | null, hr
   fields.push(href ? { label, text, href } : { label, text });
 }
 
+function originalSummary(summary: string | null, rest: Record<string, unknown>, mechanism: string | null | undefined): string | null {
+  return pickDescription([rest.summary_zh, rest.description_zh, rest.official_description_zh, summary, rest.official_description, rest.description, mechanism]);
+}
+
+function withAnalysis(fields: PublicField[], analysis: ModeAnalysis, original: string | null) {
+  if (analysis.summary) pushField(fields, "AI 玩法简介", analysis.summary);
+  else if (original) pushField(fields, "原始简介", original);
+  if (analysis.innovation) pushField(fields, "AI 核心创新分析", analysis.innovation);
+  if (analysis.participation) pushField(fields, "AI 参与方式分析", analysis.participation);
+  if (!analysis.summary || !analysis.innovation || !analysis.participation) pushField(fields, "初步分析", ANALYSIS_PENDING);
+}
+
 export function presentAlert(alert: ModeAlert): PublicCard {
-  const rest = alert.rest;
-  const summary = pickDescription([rest.summary_zh, rest.description_zh, rest.official_description_zh, alert.summary, rest.official_description, rest.description, alert.brief?.mechanism]);
-  const link = evidenceLink([alert.brief?.first_evidence_url, alert.official_url, alert.first_evidence, alert.evidence]);
   const fields: PublicField[] = [];
-  pushField(fields, "所属平台", prose(alert.platform ?? alert.brief?.platform));
+  pushField(fields, "平台", prose(alert.platform ?? alert.brief?.platform));
   pushField(fields, "发现时间", usableTime(alert.brief?.first_seen_at ?? alert.first_seen_at));
   pushField(fields, "当前阶段", chineseProse(alert.stage_label ?? alert.brief?.stage_label));
-  pushField(fields, "简短玩法介绍", summary);
-  pushField(fields, "本次变化", prose(alert.change_summary) ?? parameterChange(rest));
-  pushField(fields, "发现来源", prose(alert.first_source ?? alert.brief?.first_source));
-  pushField(fields, "原始证据", link, link);
-  pushField(fields, "所属网络", networkName(rest));
-  pushField(fields, "合约地址", contractText(alert.contract_addresses.length ? alert.contract_addresses : alert.brief?.contract_addresses ?? []));
-  pushField(fields, "官方来源时间", usableTime(alert.source_time));
-  pushField(fields, "参与入口", safeHref(alert.participation_url), safeHref(alert.participation_url));
+  withAnalysis(fields, alert.analysis, originalSummary(alert.summary, alert.rest, alert.brief?.mechanism));
   return {
     title: prose(alert.brief?.name ?? alert.name) ?? "未命名玩法",
     needsConfirmation: needsConfirmation(alert.verification_status ?? alert.brief?.verification_status),
     fields,
-    evidenceBody: evidenceBody([alert.evidence, alert.first_evidence], link, summary),
+    evidenceBody: null,
   };
 }
 
 export function presentMode(mode: ModeCard): PublicCard {
-  const rest = mode.rest;
-  const summary = pickDescription([rest.summary_zh, rest.description_zh, rest.official_description_zh, mode.summary, rest.official_description, rest.description, mode.brief?.mechanism]);
-  const link = evidenceLink([mode.brief?.first_evidence_url, mode.official_url, mode.first_evidence, mode.evidence_timeline.map(item => item.url)]);
   const fields: PublicField[] = [];
-  pushField(fields, "所属平台", prose(mode.platform ?? mode.brief?.platform));
+  pushField(fields, "平台", prose(mode.platform ?? mode.brief?.platform));
   pushField(fields, "发现时间", usableTime(mode.first_seen_at ?? mode.brief?.first_seen_at));
   pushField(fields, "当前阶段", chineseProse(mode.stage_label ?? mode.brief?.stage_label));
-  pushField(fields, "简短玩法介绍", summary);
-  pushField(fields, "本次变化", prose(mode.change_summary) ?? parameterChange(rest));
-  pushField(fields, "发现来源", prose(mode.first_source ?? mode.brief?.first_source));
-  pushField(fields, "原始证据", link, link);
-  pushField(fields, "所属网络", networkName(rest));
-  pushField(fields, "合约地址", contractText(mode.contract_addresses.length ? mode.contract_addresses : mode.brief?.contract_addresses ?? []));
-  pushField(fields, "参与入口", safeHref(mode.participation_url), safeHref(mode.participation_url));
-  const timeline = mode.evidence_timeline.map(item => item.description);
+  withAnalysis(fields, mode.analysis, originalSummary(mode.summary, mode.rest, mode.brief?.mechanism));
   return {
     title: prose(mode.name ?? mode.brief?.name) ?? "未命名玩法",
     needsConfirmation: needsConfirmation(mode.verification_status ?? mode.brief?.verification_status),
     fields,
-    evidenceBody: evidenceBody([timeline, mode.first_evidence], link, summary),
+    evidenceBody: null,
   };
 }
 

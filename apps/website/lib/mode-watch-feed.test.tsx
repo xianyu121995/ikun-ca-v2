@@ -135,18 +135,17 @@ test("board renders the public fields and keeps internal fields off the page", (
   assert.match(html, /未启用/);
   assert.match(html, /失败/);
   assert.match(html, /部分成功/);
-  assert.match(html, /所属平台/);
+  assert.match(html, /平台/);
   assert.match(html, /当前阶段/);
   assert.match(html, /开放参与/);
-  assert.match(html, /简短玩法介绍/);
+  assert.match(html, /原始简介/);
   assert.match(html, /有依据的简介/);
-  assert.match(html, /发现来源/);
-  assert.match(html, /flap-apps/);
-  assert.match(html, /原始证据/);
-  assert.match(html, /https:\/\/flap\.sh\/example/);
-  assert.match(html, /合约地址/);
+  assert.match(html, /分析稍后补上/);
   assert.match(html, /示例玩法/);
   assert.match(html, /2026-11-28 16:00:00 北京时间/);
+  assert.equal(html.includes("合约地址"), false);
+  assert.equal(html.includes("发现来源"), false);
+  assert.equal(html.includes("原始证据"), false);
   assert.equal(html.includes("重复卡片不应出现"), false);
   assert.equal(html.includes("P0"), false);
   assert.equal(html.includes("alert-1"), false);
@@ -205,6 +204,7 @@ test("alert speech is the short line only for a first appearance or a real stage
   assert.equal(alertSpeechText(royalty)!.includes("2026"), false);
   assert.equal(alertSpeechText(royalty)!.includes("不要朗读"), false);
   assert.equal(alertSpeechText(royalty)!.includes("raisedAmount"), false);
+  assert.equal(alertSpeechText(royalty)!.includes("分析稍后补上"), false);
   assert.equal(alertSpeechText({ ...royalty, name: null, priority: null, stage_label: null, brief: null }), null);
 });
 
@@ -265,29 +265,22 @@ test("board details expose discovery time and hide empty or internal fields", ()
   const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
   assert.match(html, /Royalty/);
   assert.match(html, /待确认/);
-  assert.match(html, /所属平台/);
+  assert.match(html, /平台/);
   assert.match(html, /Four\.meme/);
   assert.match(html, /发现时间/);
   assert.match(html, /2026-11-28 15:00:00 北京时间/);
   assert.match(html, /当前阶段/);
   assert.match(html, /已上线/);
-  assert.match(html, /简短玩法介绍/);
+  assert.match(html, /原始简介/);
   assert.match(html, /创作者分成池。/);
+  assert.match(html, /分析稍后补上/);
   assert.equal(html.includes("Official royalty pool"), false);
-  assert.match(html, /本次变化/);
-  assert.match(html, /募集金额调整为 1.2/);
-  assert.match(html, /发现来源/);
-  assert.match(html, /所属网络/);
-  assert.match(html, /BSC/);
-  assert.match(html, /合约地址/);
-  assert.match(html, /0x1111111111111111111111111111111111111111/);
-  assert.match(html, /官方来源时间/);
-  assert.match(html, /2026-11-28 14:00:00 北京时间/);
-  assert.match(html, /参与入口/);
-  assert.match(html, /https:\/\/four\.meme\/royalty/);
-  assert.match(html, /原始证据/);
-  assert.match(html, /<details class="ff-evidence">/);
-  assert.match(html, /官方页面写明分成规则。/);
+  assert.equal(html.includes("AI 玩法简介"), false);
+  assert.equal(html.includes("本次变化"), false);
+  assert.equal(html.includes("募集金额"), false);
+  assert.equal(html.includes("合约地址"), false);
+  assert.equal(html.includes("0x1111111111111111111111111111111111111111"), false);
+  assert.equal(html.includes("原始证据"), false);
   assert.equal(html.includes("6b507b9d36e600f81d5a51cc8d91a606"), false);
   assert.equal(html.includes("mode-royalty"), false);
   assert.equal(html.includes("P1"), false);
@@ -388,6 +381,52 @@ test("platform filter separates Flap and Four.meme without opening the source li
   assert.deepEqual(gate.ingest(flapAlerts).map(item => item.id), []);
   assert.deepEqual(gate.ingest(fourAlerts).map(item => item.id), []);
   assert.deepEqual(gate.ingest(parsed.alerts).map(item => item.id), []);
+});
+
+test("DeepSeek notes fill the same card later and never expose a key", () => {
+  const secret = "sk-test-secret-value";
+  const base = {
+    id: "alert-royalty",
+    mode_id: "mode-royalty",
+    platform: "Four.meme",
+    name: "Royalty",
+    stage_label: "已上线",
+    first_seen_at: "2026-11-28T07:00:00.000Z",
+    summary: "官方原文简介",
+    api_key: secret,
+    analysis: { api_key: secret, summary: null },
+  };
+  const early = parseModeWatchFeed({ ...FEED, alerts: [base], modes: [{ ...FEED.modes[0], mode_id: "mode-royalty", name: "Royalty", api_key: secret }] });
+  assert.ok(early);
+  assert.equal(JSON.stringify(early).includes(secret), false);
+  const earlyHtml = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: early }} />);
+  assert.equal((earlyHtml.match(/alert-royalty/g) ?? []).length, 0);
+  assert.equal((earlyHtml.match(/<details class="ff-alert">/g) ?? []).length, 1);
+  assert.match(earlyHtml, /原始简介/);
+  assert.match(earlyHtml, /官方原文简介/);
+  assert.match(earlyHtml, /分析稍后补上/);
+  const filled = { summary: "分成池按交易额返还创作者。", innovation: "把版税写进发行规则。", participation: "持有代币即可参与。" };
+  const later = parseModeWatchFeed({
+    ...FEED,
+    alerts: [{ ...base, analysis: filled }],
+    modes: [{ mode_id: "mode-royalty", platform: "Four.meme", name: "Royalty", stage_label: "已上线", summary: "官方原文简介", analysis: filled }],
+  });
+  assert.ok(later);
+  assert.equal(later.alerts[0]?.id, early.alerts[0]?.id);
+  const laterHtml = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: later }} />);
+  assert.equal((laterHtml.match(/<details class="ff-alert">/g) ?? []).length, 1);
+  assert.match(laterHtml, /AI 玩法简介/);
+  assert.match(laterHtml, /分成池按交易额返还创作者。/);
+  assert.match(laterHtml, /AI 核心创新分析/);
+  assert.match(laterHtml, /把版税写进发行规则。/);
+  assert.match(laterHtml, /AI 参与方式分析/);
+  assert.match(laterHtml, /持有代币即可参与。/);
+  assert.equal(laterHtml.includes("分析稍后补上"), false);
+  assert.equal(laterHtml.includes("官方原文简介"), false);
+  assert.equal(laterHtml.includes(secret), false);
+  const gate = createAlertVoiceGate();
+  assert.deepEqual(gate.ingest(early.alerts).map(item => item.id), []);
+  assert.deepEqual(gate.ingest(later.alerts).map(item => item.id), []);
 });
 
 test("logged-in readers are admitted to the flap page and feed", () => {

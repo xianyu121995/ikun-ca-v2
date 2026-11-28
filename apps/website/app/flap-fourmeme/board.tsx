@@ -90,7 +90,7 @@ export function ModeWatchBoard({ load, filter: filterProp }: { load: FeedLoad; f
   const sources = feed.sources.filter(source => sourceMatchesFilter(source, filter));
   return <div className="ff-board">
     <h1 className="ff-title">FLAP/FOURMEME监控</h1>
-    <p className="ff-lead">同一玩法只保留一张卡片。点开可查看这次发现的公开信息。没有内容的字段不占位，未核实的线索标「待确认」。时间按北京时间显示。</p>
+    <p className="ff-lead">先显示原始卡片。DeepSeek 初步分析写回同一条快照后，补在这张卡片上，不另建提醒。时间按北京时间显示。</p>
     <PlatformFilterBar value={filter} onChange={setLocalFilter} />
     <div className="ff-meta">
       <Badge tone="info">最近更新 {formatBeijing(feed.updated_at)}</Badge>

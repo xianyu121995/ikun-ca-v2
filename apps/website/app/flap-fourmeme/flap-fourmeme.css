@@ -1,7 +1,10 @@
 .ff-page .ff-board { display: flex; flex-direction: column; gap: 16px; padding: 8px 4px 32px; }
 .ff-page .ff-title { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
 .ff-page .ff-lead, .ff-page .ff-note, .ff-page .ff-meta { color: var(--ik-secondary); }
+.ff-page .ff-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 .ff-page .ff-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.ff-page .ff-voice { min-height: 32px; padding: 0 12px; border: 1px solid var(--ik-border); border-radius: 999px; background: transparent; color: var(--ik-secondary); cursor: pointer; }
+.ff-page .ff-voice[aria-pressed="true"] { background: var(--ik-info-bg); color: var(--ik-text); border-color: var(--ik-info); }
 .ff-page .ff-filters button { min-height: 32px; padding: 0 12px; border: 1px solid var(--ik-border); border-radius: 999px; background: transparent; color: var(--ik-secondary); cursor: pointer; }
 .ff-page .ff-filters button[aria-pressed="true"] { background: var(--ik-info-bg); color: var(--ik-text); border-color: var(--ik-info); }
 .ff-page .ff-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }

@@ -75,7 +75,7 @@ function PlatformFilterBar({ value, onChange }: { value: PlatformFilter; onChang
   </div>;
 }
 
-export function ModeWatchBoard({ load, filter: filterProp }: { load: FeedLoad; filter?: PlatformFilter }) {
+export function ModeWatchBoard({ load, filter: filterProp, toolbar }: { load: FeedLoad; filter?: PlatformFilter; toolbar?: React.ReactNode }) {
   const [localFilter, setLocalFilter] = useState<PlatformFilter>("all");
   const filter = filterProp ?? localFilter;
   if (!load.ok) {
@@ -91,7 +91,7 @@ export function ModeWatchBoard({ load, filter: filterProp }: { load: FeedLoad; f
   return <div className="ff-board">
     <h1 className="ff-title">FLAP/FOURMEME监控</h1>
     <p className="ff-lead">先显示原始卡片。DeepSeek 初步分析写回同一条快照后，补在这张卡片上，不另建提醒。时间按北京时间显示。</p>
-    <PlatformFilterBar value={filter} onChange={setLocalFilter} />
+    <div className="ff-toolbar"><PlatformFilterBar value={filter} onChange={setLocalFilter} />{toolbar}</div>
     <div className="ff-meta">
       <Badge tone="info">最近更新 {formatBeijing(feed.updated_at)}</Badge>
     </div>

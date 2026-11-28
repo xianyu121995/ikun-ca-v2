@@ -3,7 +3,7 @@ import { publishedVoice, candidateFromFrame, DEFAULT_QUIET_HOURS, isSubscription
 import { loadVoicePreferences, saveVoicePreferences, voicePreferenceKey, type VoicePreferences } from "./preferences.js";
 
 const systemClock: VoiceClock = { now: Date.now, monotonic: () => performance.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) };
-interface Pending { candidate: VoiceCandidate; expires: number; metadata?: {project_name: string; rating: "S" | "A" | "B"}; script?: string }
+interface Pending { candidate: VoiceCandidate; expires: number; metadata?: {project_name: string; rating: "S" | "A" | "B"}; script?: string; page?: boolean }
 interface Job extends Pending { generation: number; abort: AbortController; timer: unknown; phase: "resolving" | "starting" | "speaking" }
 
 /** One instance per logged-in browser page. It never creates a feed, fetches metadata or stores event data. */
@@ -76,6 +76,14 @@ export class TrackingVoiceController {
     const value = this.makeSnapshot(); if (JSON.stringify(value) === JSON.stringify(this.snapshot)) return;
     this.snapshot = value;
     for (const listener of this.listeners) { try { listener(); } catch { /* A view failure cannot interrupt the existing feed. */ } }
+  }
+  private releaseHunterWork(): void {
+    this.queue = this.queue.filter(item => item.page);
+    if (this.active?.page) return;
+    this.generation++;
+    const previous = this.active; this.active = undefined;
+    if (previous) { previous.abort.abort(); this.clock.clearTimeout(previous.timer); }
+    try { this.options.speech.cancel(); } catch { /* Hunter mute must not throw. */ }
   }
   private dropAll(): void {
     this.generation++; this.queue = [];
@@ -151,21 +159,46 @@ export class TrackingVoiceController {
     if (!this.permitted(this.now()) || this.preferences.disabled.has(candidate.subscription_id) || arrived < this.notBefore || this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
     this.queue.push({ candidate, expires: arrived + VOICE_LIMITS.ttlMs }); this.pump(); this.publish(); return true;
   }
+  voiceUserId(): string | null { return this.session?.user_id ?? null; }
+  /**
+   * Arm the shared speaker from a gesture without turning on hunter voice or writing its preference.
+   * Used by the FLAP/FOURMEME page, whose on/off choice is stored separately.
+   */
+  notePageGesture(event: Event): boolean {
+    if (this.disposed || !this.session || this.availability() !== "available" || this.preferences.enabled) return false;
+    let gesture = false;
+    try { gesture = this.options.speech.isUserGesture(event); } catch { return false; }
+    if (!gesture) return false;
+    this.armed = true; this.activatedInSession = true; this.failed = false; this.tick(); return true;
+  }
+  private canSpeakPage(): boolean {
+    return !this.disposed && !!this.session && this.armed && !this.failed && this.availability() === "available";
+  }
+  pageVoiceReady(): boolean { return this.canSpeakPage(); }
   /**
    * Speak one already-written line, such as a FLAP/FOURMEME alert.
    * Hunter project voice still goes through consume/consumePublished and is the only path that resolves project metadata.
-   * The same armed session, quiet hours, and queue are used. A repeated id is ignored. Calls made while voice is off are remembered and not replayed later.
+   * Pass "page" to follow the FLAP page switch instead of the hunter mute. A repeated id is ignored.
+   * Global calls made while hunter voice is off are remembered and not replayed later. Page calls wait until a gesture.
    */
-  announceScript(id: string, text: string): boolean {
+  announceScript(id: string, text: string, scope?: "page"): boolean {
     if (this.disposed || !this.session) return false;
     if (typeof id !== "string" || id.length < 1 || id.length > 200 || /[\s\u0000-\u001f\u007f]/u.test(id)) return false;
     const script = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
     if (!script || script.length > 800) return false;
+    const page = scope === "page";
     const arrived = this.elapsed();
     this.tick();
+    if (page && !this.canSpeakPage()) return false;
     const key = `ff:${id}`;
     const candidate: VoiceCandidate = { event_id: key, activity_id: key, subscription_id: "ff-alert", project_id: "ff-alert" };
     if (!Number.isFinite(arrived) || !this.remember(candidate, arrived)) return false;
+    if (page) {
+      if (this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
+      this.queue.push({ candidate, expires: arrived + VOICE_LIMITS.ttlMs, script, page: true });
+      if (this.permitted(this.now())) this.pump(); else this.pumpPage();
+      this.publish(); return true;
+    }
     if (!this.permitted(this.now()) || arrived < this.notBefore || this.queue.length + (this.active ? 1 : 0) >= VOICE_LIMITS.queue) return false;
     this.queue.push({ candidate, expires: arrived + VOICE_LIMITS.ttlMs, script }); this.pump(); this.publish(); return true;
   }
@@ -183,7 +216,7 @@ export class TrackingVoiceController {
     if (!this.current(job)) return;
     this.active = undefined; this.clock.clearTimeout(job.timer); job.abort.abort();
     if (job.phase === "starting") { try { this.options.speech.cancel(); } catch { /* An expired browser queue must not be retried. */ } }
-    this.pump(); this.publish();
+    if (this.permitted(this.now())) this.pump(); else this.pumpPage(); this.publish();
   }
   private fail(job: Job): void {
     if (!this.current(job)) return;
@@ -234,12 +267,36 @@ export class TrackingVoiceController {
     }).catch(() => this.finish(job));
     this.publish();
   }
+  private pumpPage(): void {
+    if (this.active || !this.canSpeakPage()) return;
+    const index = this.queue.findIndex(item => item.page && item.script && item.expires > this.elapsed());
+    if (index < 0) return;
+    const next = this.queue.splice(index, 1)[0];
+    if (!next?.script) return;
+    const job: Job = { ...next, abort: new AbortController(), generation: this.generation, phase: "starting", timer: undefined };
+    this.active = job;
+    job.timer = this.clock.setTimeout(() => this.fail(job), VOICE_LIMITS.speechMs);
+    this.publish();
+    try {
+      this.options.speech.speak(next.script, {
+        start: () => {
+          if (!this.current(job)) return;
+          if (!this.canSpeakPage() || job.expires <= this.elapsed()) { this.dropAll(); this.publish(); return; }
+          job.phase = "speaking"; this.publish();
+        },
+        end: () => this.finish(job), error: () => this.fail(job),
+      });
+    } catch { this.fail(job); }
+  }
   /** Also safe to call on visibility/resume; timers never refill a dropped queue. */
   tick(): void {
     if (this.disposed) return;
     const now = this.now();
+    const pageWork = this.active?.page === true || this.queue.some(item => item.page);
     if (!this.permitted(now)) {
-      if (this.active || this.queue.length) this.dropAll();
+      if (!pageWork) { if (this.active || this.queue.length) this.dropAll(); }
+      else this.releaseHunterWork();
+      if (this.canSpeakPage()) this.pumpPage();
     } else {
       const elapsed = this.elapsed();
       this.queue = this.queue.filter(item => item.expires > elapsed);

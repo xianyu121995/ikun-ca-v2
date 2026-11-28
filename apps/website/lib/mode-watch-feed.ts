@@ -1,6 +1,15 @@
 export const PENDING = "待核实";
 export const ANALYSIS_PENDING = "分析稍后补上";
 
+export function flapVoiceStorageKey(userId: string | null): string {
+  return `ikun.flap.voice.v1.${userId ? encodeURIComponent(userId) : "browser"}`;
+}
+
+/** Missing or unknown values stay on. Only an explicit saved "off" mutes this page. */
+export function flapVoiceEnabled(stored: string | null): boolean {
+  return stored !== "off";
+}
+
 export type FeedLoadReason = "unconfigured" | "missing" | "invalid";
 export type FeedLoad = { ok: true; feed: ModeWatchFeed } | { ok: false; reason: FeedLoadReason };
 

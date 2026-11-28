@@ -15,6 +15,7 @@ import {
   textOrPending,
   alertPlatform,
   alertSpeechText,
+  flapVoiceEnabled,
   createAlertVoiceGate,
   discoveryTime,
   matchesPlatformFilter,
@@ -427,6 +428,13 @@ test("DeepSeek notes fill the same card later and never expose a key", () => {
   const gate = createAlertVoiceGate();
   assert.deepEqual(gate.ingest(early.alerts).map(item => item.id), []);
   assert.deepEqual(gate.ingest(later.alerts).map(item => item.id), []);
+});
+
+test("flap page voice is on until this page has a saved off choice", () => {
+  assert.equal(flapVoiceEnabled(null), true);
+  assert.equal(flapVoiceEnabled("on"), true);
+  assert.equal(flapVoiceEnabled("unset"), true);
+  assert.equal(flapVoiceEnabled("off"), false);
 });
 
 test("logged-in readers are admitted to the flap page and feed", () => {

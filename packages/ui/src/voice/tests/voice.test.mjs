@@ -275,6 +275,26 @@ test("a mode-watch script waits behind hunter speech and a muted hunter subscrip
   assert.equal(f.resolved.length, 1);
   f.voice.destroy();
 });
+test("flap page voice defaults on without enabling hunter voice or its saved preference", async () => {
+  const f = fixture();
+  const key = voicePreferenceKey(f.identity.user_id);
+  assert.equal(f.voice.notePageGesture({ isTrusted: false }), false);
+  assert.equal(f.voice.announceScript("alert-1", "Royalty · 已上线", "page"), false);
+  assert.equal(f.voice.notePageGesture(gesture), true);
+  assert.equal(f.voice.getSnapshot().enabled, false);
+  assert.equal(f.storage.getItem(key), null);
+  assert.equal(f.voice.pageVoiceReady(), true);
+  assert.equal(f.voice.announceScript("alert-1", "Royalty · 已上线", "page"), true);
+  await flush();
+  assert.deepEqual(f.speech.calls, ["Royalty · 已上线"]);
+  assert.equal(f.resolved.length, 0);
+  assert.equal(f.send(), false);
+  assert.equal(f.voice.announceScript("alert-1", "Royalty · 已上线", "page"), false);
+  await flush();
+  assert.equal(f.speech.calls.length, 1);
+  assert.equal(f.voice.getSnapshot().enabled, false);
+  f.voice.destroy();
+});
 test("mode-watch scripts stay silent while voice is off and are not replayed after it is enabled", async () => {
   const f = fixture();
   assert.equal(f.voice.announceScript("alert-1", "不应播报"), false);

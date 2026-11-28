@@ -373,7 +373,16 @@ export function discoveryTime(value: { first_seen_at?: string | null } | null | 
   return formatBeijing(value?.first_seen_at ?? null);
 }
 
+const ANNOUNCED_CHANGES = new Set(["unknown_mode", "stage_change"]);
+
+/** Voice is only for a mode's first appearance or a real stage change. Rule and template config edits stay on the page. */
+export function shouldAnnounceAlert(alert: Pick<ModeAlert, "change">): boolean {
+  const change = (alert.change ?? "").trim().toLowerCase();
+  return ANNOUNCED_CHANGES.has(change);
+}
+
 export function alertSpeechText(alert: ModeAlert): string | null {
+  if (!shouldAnnounceAlert(alert)) return null;
   const name = (alert.brief?.name ?? alert.name ?? "").trim();
   const priority = (alert.priority ?? "").trim();
   const stage = (alert.brief?.stage_label ?? alert.stage_label ?? "").trim();
@@ -429,7 +438,7 @@ export function createAlertVoiceGate() {
         const id = alert.id as string;
         if (seen.has(id)) continue;
         seen.add(id);
-        fresh.push(alert);
+        if (shouldAnnounceAlert(alert)) fresh.push(alert);
       }
       return fresh;
     },

@@ -153,27 +153,40 @@ test("discovery time uses first_seen_at in Beijing time and stays 待核实 when
   assert.equal(discoveryTime({ first_seen_at: null }), PENDING);
 });
 
-test("alert speech is only the name, priority and Chinese stage label", () => {
+test("alert speech is the short line only for a first appearance or a real stage change", () => {
   const parsed = parseModeWatchFeed(FEED);
   assert.ok(parsed);
   const base = parsed.alerts[0]!;
-  assert.equal(alertSpeechText(base), "示例玩法 待核实 · 开放参与");
+  assert.equal(base.change, "new_mode");
+  assert.equal(alertSpeechText(base), null);
   const royalty = {
     ...base,
     name: "不用这个名称",
     priority: "P1",
     stage_label: "不用这个阶段",
+    change: "stage_change",
     change_summary: "不要朗读变化说明",
     summary: "不要朗读简介",
     first_seen_at: "2026-11-28T07:00:00.000Z",
     brief: { ...base.brief!, name: "Royalty", mechanism: "不要朗读机制", stage_label: "已上线", first_seen_at: "2026-11-28T07:00:00.000Z" },
   };
   assert.equal(alertSpeechText(royalty), "Royalty P1 · 已上线");
+  assert.equal(alertSpeechText({ ...royalty, change: "unknown_mode" }), "Royalty P1 · 已上线");
   assert.equal(alertSpeechText({ ...royalty, brief: null, name: "Royalty", stage_label: "已上线" }), "Royalty P1 · 已上线");
+  const configChange = {
+    ...royalty,
+    id: "6b507b9d36e600f81d5a51cc8d91a606",
+    change: "new_rule",
+    rest: { raisedAmount: 1 },
+  };
+  assert.equal(alertSpeechText(configChange), null);
+  assert.equal(alertSpeechText({ ...royalty, change: "rule_update" }), null);
+  assert.equal(alertSpeechText({ ...royalty, change: null }), null);
   assert.equal(alertSpeechText(royalty)!.includes("发现时间"), false);
   assert.equal(alertSpeechText(royalty)!.includes("2026"), false);
   assert.equal(alertSpeechText(royalty)!.includes("不要朗读"), false);
-  assert.equal(alertSpeechText({ ...base, name: null, priority: null, stage_label: null, brief: null }), null);
+  assert.equal(alertSpeechText(royalty)!.includes("raisedAmount"), false);
+  assert.equal(alertSpeechText({ ...royalty, name: null, priority: null, stage_label: null, brief: null }), null);
 });
 
 test("voice gate baselines the first snapshot and only returns later new alert ids", () => {
@@ -182,10 +195,13 @@ test("voice gate baselines the first snapshot and only returns later new alert i
   const gate = createAlertVoiceGate();
   assert.deepEqual(gate.ingest(parsed.alerts).map(item => item.id), []);
   assert.deepEqual(gate.ingest(parsed.alerts).map(item => item.id), []);
-  const extra = { ...parsed.alerts[0]!, id: "alert-2", name: "后出现的提醒" };
-  const fresh = gate.ingest([parsed.alerts[0]!, extra]);
+  const extra = { ...parsed.alerts[0]!, id: "alert-2", change: "unknown_mode", name: "后出现的提醒" };
+  const rule = { ...parsed.alerts[0]!, id: "6b507b9d36e600f81d5a51cc8d91a606", change: "new_rule", rest: { raisedAmount: 1 } };
+  const fresh = gate.ingest([parsed.alerts[0]!, extra, rule]);
   assert.deepEqual(fresh.map(item => item.id), ["alert-2"]);
-  assert.deepEqual(gate.ingest([extra]).map(item => item.id), []);
+  assert.deepEqual(gate.ingest([extra, rule]).map(item => item.id), []);
+  const stage = { ...parsed.alerts[0]!, id: "alert-3", change: "stage_change" };
+  assert.deepEqual(gate.ingest([stage, rule]).map(item => item.id), ["alert-3"]);
 });
 
 test("board details expose first seen time and can expand full fields", () => {

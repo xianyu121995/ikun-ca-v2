@@ -332,12 +332,12 @@ export function raiseMatches(price: string, count: string, target: string): bool
   return left * BigInt(lots) === right;
 }
 
+/** Flap launcher cards format poolTokenRatioBps with percent style of bps/10000.
+ *  714 is 7.14% of supply allocated to the pool, not 714% and not the rules' 50% sale split.
+ */
 export function ratioLabel(value: number | null): string | null {
   if (value === null || !Number.isInteger(value) || value < 0 || value > 10_000) return null;
-  const whole = Math.floor(value / 100);
-  const frac = value % 100;
-  const percent = frac === 0 ? `${whole}%` : `${whole}.${String(frac).padStart(2, "0").replace(/0$/, "")}%`;
-  return `${percent}（${value} bps）`;
+  return new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 }).format(value / 10_000);
 }
 
 export function targetLabel(target: string | null, quote: string | null): string | null {
@@ -415,7 +415,7 @@ export function describeLaunch(
   if (price) play.push({ label: "每份价格", value: price });
   if (count) play.push({ label: "开盘份数", value: count });
   if (target) play.push({ label: "目标募集", value: target });
-  if (ratio) play.push({ label: "入池代币比例", value: ratio });
+  if (ratio) play.push({ label: "代币入池比例", value: ratio });
   const splitRules = splitZhSentences(profile.summary_zh);
   const baseRules = splitRules.length ? splitRules : profile.summary_zh?.trim() ? [profile.summary_zh.trim()] : [];
   const extra = extraRules.map(item => item.trim()).filter(Boolean).filter(item => !baseRules.some(rule => rule.includes(item) || item.includes(rule)));

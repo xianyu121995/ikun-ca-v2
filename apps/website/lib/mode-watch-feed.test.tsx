@@ -469,7 +469,10 @@ test("launcher index keeps Super Snowball identity and does not invent chain fie
   assert.equal(profile.fee_contract, null);
   assert.equal(profile.refund_at, null);
   assert.equal(profile.progress, null);
-  assert.equal(ratioLabel(714), "7.14%（714 bps）");
+  assert.equal(ratioLabel(714), "7.14%");
+  assert.equal(ratioLabel(10_000), "100%");
+  assert.equal(ratioLabel(5_000), "50%");
+  assert.equal(ratioLabel(710), "7.1%");
   assert.equal(raiseMatches("0.01 BNB", "20,000", "200"), true);
   assert.equal(raiseMatches("0.02 BNB", "20,000", "200"), false);
   assert.equal(parseLauncherIndexPayload({ launcher: "not-an-address", factory: FACTORY, createdAt: 1795962037 }).length, 0);
@@ -520,7 +523,11 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.match(html, /20,000/);
   assert.match(html, /目标募集/);
   assert.match(html, /200 BNB/);
+  assert.match(html, /代币入池比例/);
   assert.match(html, /7\.14%/);
+  assert.equal(html.includes("714%"), false);
+  assert.equal(html.includes("714 bps"), false);
+  assert.match(html, /初售50%加池/);
   assert.match(html, /推送时间/);
   assert.match(html, /2026-11-29 22:20:37 北京时间/);
   assert.match(html, /发现时间/);

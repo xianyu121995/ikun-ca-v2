@@ -79,7 +79,7 @@ function chainShort(chainId: string | number | null | undefined): string | null 
 }
 
 function timeMeta(alert?: ModeAlert, mode?: ModeCard): string {
-  return `推送 ${pushTime(alert ?? mode)} · 发现 ${cardSeenTime(alert, mode)}`;
+  return `发现 ${cardSeenTime(alert, mode)} · 推送 ${pushTime(alert, mode)}`;
 }
 
 function CoreDetails({ alert, mode }: { alert?: ModeAlert; mode?: ModeCard }) {
@@ -101,8 +101,8 @@ function CoreDetails({ alert, mode }: { alert?: ModeAlert; mode?: ModeCard }) {
     <dl className="ff-grid">
       <PresentField label="玩法名称" value={name} />
       <PresentField label="所属平台" value={platform} />
-      <div className="ff-field"><dt>推送时间</dt><dd>{pushTime(alert ?? mode)}</dd></div>
       <div className="ff-field"><dt>发现时间</dt><dd>{cardSeenTime(alert, mode)}</dd></div>
+      <div className="ff-field"><dt>推送时间</dt><dd>{pushTime(alert, mode)}</dd></div>
       <PresentField label="当前阶段" value={stage} />
       <PresentField label="链" value={chain} />
       {aiReady ? <>
@@ -127,13 +127,13 @@ function AlertCard({ alert }: { alert: ModeAlert }) {
   const pending = isPendingClue(alert);
   const launched = Boolean(alert.launch);
   const where = [platform, chainShort(alert.chain_id ?? alert.launch?.chain_id)].filter(Boolean).join(" · ");
-  return <details className="ff-alert" open={launched}>
+  return <details className="ff-alert">
     <summary>
       <strong>{title}</strong>
       {pending ? <Badge tone="warning">待确认</Badge> : null}
       {launched && stage ? <Badge tone="info">{stage}</Badge> : null}
       <span className="ff-meta">{launched ? where : [platform, stage].filter(Boolean).join(" · ")}</span>
-      <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `推送时间 ${pushTime(alert)} · 发现时间 ${cardSeenTime(alert)}` : timeMeta(alert)}</span>
+      <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `发现时间 ${cardSeenTime(alert)} · 推送时间 ${pushTime(alert)}` : timeMeta(alert)}</span>
     </summary>
     <div className="ff-detail">
       <CoreDetails alert={alert} />
@@ -147,13 +147,13 @@ function ModePanel({ mode }: { mode: ModeCard }) {
   const launched = Boolean(mode.launch);
   const where = [presentText(mode.platform), chainShort(mode.chain_id ?? mode.launch?.chain_id)].filter(Boolean).join(" · ");
   const stage = chineseStage(mode.stage_label);
-  return <details className="ff-card-wrap" open={launched}>
+  return <details className="ff-card-wrap">
     <summary className="ff-card-summary">
       <span className="ff-card-title">{presentText(mode.name) || "未命名玩法"}</span>
       {pending ? <Badge tone="warning">待确认</Badge> : null}
       {stage ? <Badge tone="info">{stage}</Badge> : null}
       {launched ? <span className="ff-meta">{where}</span> : null}
-      <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `推送时间 ${pushTime(mode)} · 发现时间 ${cardSeenTime(undefined, mode)}` : timeMeta(undefined, mode)}</span>
+      <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `发现时间 ${cardSeenTime(undefined, mode)} · 推送时间 ${pushTime(undefined, mode)}` : timeMeta(undefined, mode)}</span>
     </summary>
     <Panel className="ff-card" title={launched ? undefined : presentText(mode.name) || "未命名玩法"} description={launched ? undefined : officialIntro(mode) || undefined}>
       <CoreDetails mode={mode} />

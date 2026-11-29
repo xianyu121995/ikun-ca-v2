@@ -426,11 +426,7 @@ export function parseModeWatchFeed(value: unknown): ModeWatchFeed | null {
   };
 }
 
-export function discoveryTime(value: { first_seen_at?: string | null } | null | undefined): string {
-  return formatBeijing(value?.first_seen_at ?? null);
-}
-
-export function pushTime(value: { source_time?: string | null; launch?: { created_at?: string | null } | null } | null | undefined): string {
+export function discoveryTime(value: { source_time?: string | null; launch?: { created_at?: string | null } | null } | null | undefined): string {
   const recorded = asString(value?.source_time)?.trim();
   if (recorded) return formatBeijing(recorded);
   const indexed = asString(value?.launch?.created_at)?.trim();
@@ -442,6 +438,14 @@ export function pushTime(value: { source_time?: string | null; launch?: { create
 }
 
 export function cardSeenTime(
+  alert?: { source_time?: string | null; launch?: { created_at?: string | null } | null } | null,
+  mode?: { source_time?: string | null; launch?: { created_at?: string | null } | null } | null,
+): string {
+  if (alert) return discoveryTime(alert);
+  return discoveryTime(mode);
+}
+
+export function pushTime(
   alert?: { first_seen_at?: string | null; brief?: { first_seen_at?: string | null } | null } | null,
   mode?: { first_seen_at?: string | null } | null,
 ): string {

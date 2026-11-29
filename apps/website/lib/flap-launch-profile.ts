@@ -82,7 +82,6 @@ export interface CoreRule {
 export interface LaunchView {
   basics: LaunchRow[];
   play: LaunchRow[];
-  intro: string | null;
   core: CoreRule[];
   summaryHint: string | null;
 }
@@ -399,30 +398,6 @@ function sourceText(summary: string | null, extraRules: string[]): string {
   return [summary, ...extraRules].map(item => item?.trim()).filter((item): item is string => Boolean(item)).join("。");
 }
 
-function oneShortSentence(value: string | null | undefined): string | null {
-  const sentence = value?.split(/[。！？]/u)[0]?.trim();
-  if (!sentence || sentence.length > 42) return null;
-  return `${sentence}。`;
-}
-
-/** One sentence from a short AI intro, otherwise the mechanisms the official rules actually name. */
-export function playIntro(summary: string | null, aiIntro?: string | null): string | null {
-  const fromAi = oneShortSentence(aiIntro);
-  if (fromAi) return fromAi;
-  const text = summary ?? "";
-  const parts: string[] = [];
-  if (/Agent ID/u.test(text)) parts.push("Agent ID 准入");
-  if (/邀请/u.test(text)) parts.push("邀请奖励");
-  if (/释放当时储备|释放[^。]{0,8}储备/u.test(text)) parts.push("储备释放");
-  if (/回购/u.test(text)) parts.push(/自动回购/u.test(text) ? "自动回购" : "回购");
-  if (parts.length >= 2) {
-    const last = parts[parts.length - 1];
-    return `结合 ${parts.slice(0, -1).join("、")}及${last}的募资发射模式。`;
-  }
-  if (parts.length === 1) return `结合${parts[0]}的募资发射模式。`;
-  return oneShortSentence(summary);
-}
-
 export function coreRules(summary: string | null, profile: LaunchProfile, extraRules: string[] = []): CoreRule[] {
   const text = sourceText(summary, extraRules);
   const rules: CoreRule[] = [];
@@ -451,7 +426,6 @@ export function describeLaunch(
   profile: LaunchProfile,
   extraRules: string[],
   formatTime: (value: string | null) => string | null,
-  aiIntro?: string | null,
 ): LaunchView {
   const price = sharePrice(profile.summary_zh);
   const count = shareCount(profile.summary_zh);
@@ -484,7 +458,6 @@ export function describeLaunch(
   return {
     basics,
     play,
-    intro: playIntro(profile.summary_zh, aiIntro),
     core: coreRules(profile.summary_zh, profile, extraRules),
     summaryHint: null,
   };

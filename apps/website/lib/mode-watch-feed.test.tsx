@@ -10,7 +10,6 @@ import {
   UNCONFIRMED,
   coreRules,
   parseLauncherIndexPayload,
-  playIntro,
   profileFromIndex,
   raiseMatches,
   ratioLabel,
@@ -514,8 +513,8 @@ test("super snowball card shows how to play and what to watch without inventing 
   parsed.modes[0]!.launch = profileFromIndex(parseLauncherIndexPayload(SNOWBALL)[0]!);
   const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
   assert.match(html, /Flap · BSC/);
-  assert.match(html, /玩法简介/);
-  assert.match(html, /结合 Agent ID 准入、邀请奖励、储备释放及回购的募资发射模式。/);
+  assert.equal(html.includes("玩法简介"), false);
+  assert.equal(html.includes("结合 Agent ID"), false);
   assert.match(html, /核心规则/);
   assert.match(html, /认购：/);
   assert.match(html, /每份0\.01 BNB，目标募集200 BNB。/);
@@ -568,10 +567,6 @@ test("core rules stay short and only use facts present in that launch", () => {
   const rules = coreRules(other, { ...profile, summary_zh: other, target_raise: "100" });
   assert.deepEqual(rules.map(rule => rule.label), ["认购", "退款"]);
   assert.equal(rules[0]?.text, "每份1 BNB，目标募集100 BNB。");
-  assert.equal(playIntro(other), "每份1 BNB，100份开盘。");
-  const longAi = "这是一段超过四十二个字的分析所以不能整段铺在简介里，后面还有很多没有写进核心规则的细节需要收起来。";
-  assert.equal(playIntro(profile.summary_zh, longAi), "结合 Agent ID 准入、邀请奖励、储备释放及回购的募资发射模式。");
-  assert.equal(playIntro(profile.summary_zh, "这是一句短简介"), "这是一句短简介。");
 });
 
 test("index enrichment fills a flap card from the official launcher endpoint and leaves other chains alone", async () => {

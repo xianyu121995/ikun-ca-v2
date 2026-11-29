@@ -69,9 +69,7 @@ function formatLaunchTime(value: string | null): string | null {
 function launchView(alert?: ModeAlert, mode?: ModeCard): LaunchView | null {
   const profile = alert?.launch ?? mode?.launch;
   if (!profile) return null;
-  const analysis = alert?.ai_analysis || mode?.ai_analysis;
-  const aiIntro = analysis?.status === "ok" ? analysis.intro : null;
-  return describeLaunch(profile, alert?.rules ?? [], formatLaunchTime, aiIntro);
+  return describeLaunch(profile, alert?.rules ?? [], formatLaunchTime);
 }
 
 function chainShort(chainId: string | number | null | undefined): string | null {
@@ -192,7 +190,7 @@ export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterC
   const sources = feed.sources.filter(source => matchesSourceFilter(source, platformFilter));
   return <div className="ff-board">
     <h1 className="ff-title">FLAP/FOURMEME监控</h1>
-    <p className="ff-lead">同一玩法只保留一张卡片。每张卡分开标出推送时间和发现时间，都按北京时间。Flap 初售先给一句玩法简介和几条核心规则，要盯的合约放在后面。快照里没有的链上数字不占位。信息不完整的有效线索仍会首报，并在标题旁标注「待确认」。</p>
+    <p className="ff-lead">同一玩法只保留一张卡片。每张卡分开标出推送时间和发现时间，都按北京时间。Flap 初售先给几条核心规则，要盯的合约放在后面。快照里没有的链上数字不占位。信息不完整的有效线索仍会首报，并在标题旁标注「待确认」。</p>
     <div className="ff-meta">
       <Badge tone="info">最近更新 {formatBeijing(feed.updated_at)}</Badge>
       

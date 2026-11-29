@@ -81,7 +81,6 @@
 
 .ff-page .ff-grid, .ff-page .ff-brief { display: grid; grid-template-columns: minmax(108px, 220px) 1fr; gap: 8px 12px; }
 .ff-page .ff-launch { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
-.ff-page .ff-intro { margin: 0; }
 .ff-page .ff-hint { margin: 0; color: var(--ik-secondary); }
 .ff-page .ff-addr { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .ff-page .ff-rules { margin: 0; padding-left: 18px; }

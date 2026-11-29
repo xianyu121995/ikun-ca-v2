@@ -16,7 +16,6 @@ function Rows({ rows }: { rows: LaunchRow[] }) {
 export function LaunchSections({ view }: { view: LaunchView }) {
   const watch = [...view.basics, ...view.play];
   return <div className="ff-launch">
-    {view.intro ? <><h3>玩法简介</h3><p className="ff-intro">{view.intro}</p></> : null}
     {view.core.length ? <><h3>核心规则</h3><ul className="ff-rules">{view.core.map(rule => <li key={rule.label}><strong>{rule.label}：</strong>{rule.text}</li>)}</ul></> : null}
     {watch.length ? <><h3>要盯的合约</h3><Rows rows={watch} /></> : null}
   </div>;

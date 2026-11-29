@@ -6,8 +6,6 @@
 
 export const UNCONFIRMED = "待确认";
 
-export const CHAIN_GAP_NOTE = "官方 Launcher 索引没有这些数字，详情页要读链上。这里不调用公开 RPC，所以标成待确认。";
-
 const ADDRESS = /^0x[a-fA-F0-9]{40}$/;
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DECIMAL = /^\d+(?:\.\d{1,8})?$/;
@@ -86,8 +84,6 @@ export interface LaunchView {
   play: LaunchRow[];
   intro: string | null;
   core: CoreRule[];
-  chainNote: string;
-  chain: LaunchRow[];
   summaryHint: string | null;
 }
 
@@ -475,22 +471,21 @@ export function describeLaunch(
   if (count) play.push({ label: "开盘份数", value: count });
   if (target) play.push({ label: "目标募集", value: target });
   if (ratio) play.push({ label: "代币入池比例", value: ratio });
+  const predicted = predictedLine(profile);
+  if (predicted) play.push({ label: "预计开盘代币 CA", value: predicted, mono: true });
+  if (profile.identity_gate) play.push({ label: "IdentityGate (Agent ID 校验)", value: profile.identity_gate, mono: true });
+  const fee = feeLine(profile);
+  if (fee) play.push({ label: "Trigger 服务费合约", value: fee, mono: Boolean(profile.fee_contract && !profile.fee_wei) });
   const refundAt = formatTime(profile.refund_at);
   const refundUnix = profile.refund_at ? Date.parse(profile.refund_at) : NaN;
+  if (refundAt && Number.isFinite(refundUnix)) play.push({ label: "截止退款时间", value: `${Math.floor(refundUnix / 1000)}（${refundAt}）` });
   const progressAt = formatTime(profile.progress_as_of);
+  if (profile.progress) play.push({ label: "当前进度", value: progressAt ? `截至 ${progressAt}：${profile.progress}` : profile.progress });
   return {
     basics,
     play,
     intro: playIntro(profile.summary_zh, aiIntro),
     core: coreRules(profile.summary_zh, profile, extraRules),
-    chainNote: CHAIN_GAP_NOTE,
-    chain: [
-      filled("预计开盘代币 CA", predictedLine(profile), { mono: Boolean(profile.predicted_token) }),
-      filled("IdentityGate (Agent ID 校验)", profile.identity_gate, { mono: true }),
-      filled("Trigger 服务费合约", feeLine(profile), { mono: Boolean(profile.fee_contract && !profile.fee_wei) }),
-      filled("截止退款时间", refundAt && Number.isFinite(refundUnix) ? `${Math.floor(refundUnix / 1000)}（${refundAt}）` : null),
-      filled("当前进度", profile.progress ? (progressAt ? `截至 ${progressAt}：${profile.progress}` : profile.progress) : null),
-    ],
     summaryHint: null,
   };
 }

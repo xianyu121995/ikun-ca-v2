@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ModeWatchBoard } from "../app/flap-fourmeme/board.tsx";
 import {
-  CHAIN_GAP_NOTE,
   UNCONFIRMED,
   coreRules,
   parseLauncherIndexPayload,
@@ -548,13 +547,13 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.match(html, /2026-11-29 22:20:37 北京时间/);
   assert.match(html, /发现时间/);
   assert.match(html, /2026-11-29 22:20:41 北京时间/);
-  assert.match(html, new RegExp(CHAIN_GAP_NOTE));
-  assert.match(html, /预计开盘代币 CA/);
-  assert.match(html, /IdentityGate \(Agent ID 校验\)/);
-  assert.match(html, /Trigger 服务费合约/);
-  assert.match(html, /截止退款时间/);
-  assert.match(html, /当前进度/);
-  assert.match(html, /待确认/);
+  assert.equal(html.includes("链上状态"), false);
+  assert.equal(html.includes("预计开盘代币 CA"), false);
+  assert.equal(html.includes("IdentityGate"), false);
+  assert.equal(html.includes("Trigger 服务费合约"), false);
+  assert.equal(html.includes("截止退款时间"), false);
+  assert.equal(html.includes("当前进度"), false);
+  assert.equal(html.includes("不调用公开 RPC"), false);
   assert.equal(html.includes("0x97c5423cd7c10cb9ccf4074c69dcdfef4cb87777"), false);
   assert.equal(html.includes("0xf80b7e7a4ad3f676b73f1de37af48b047859fcc8"), false);
   assert.equal(html.includes("0xcf4ee25035cf883895110f367f5ba8172416a7f9"), false);
@@ -657,6 +656,7 @@ test("a recorded chain field is kept when the index does not have it", async () 
   assert.match(html, /0x2222222222222222222222222222222222222222（当前 getFee\(\) = 200000000000000 wei = 0\.0002 BNB）/);
   assert.match(html, /1797258037（2026-12-14 22:20:37 北京时间）/);
   assert.match(html, /截至 2026-11-29 22:33:00 北京时间：未开盘，已售 129\/20,000 份/);
+  assert.equal(html.includes("链上状态"), false);
   assert.equal(enriched.modes[0]?.launch?.title_en, "Super Snowball");
 });
 

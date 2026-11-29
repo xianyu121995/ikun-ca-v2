@@ -91,7 +91,7 @@ function CoreDetails({ alert, mode }: { alert?: ModeAlert; mode?: ModeCard }) {
   const intro = officialIntro(alert || mode || {});
   const view = launchView(alert, mode);
   const bullets = view ? [] : splitZhSentences(intro);
-  const showIntro = Boolean(intro) && !bullets.length && !view?.intro;
+  const showIntro = Boolean(intro) && !bullets.length;
   const highlight = alert ? changeHighlight(alert) : presentText(mode?.change_summary);
   const source = presentText(alert?.first_source || alert?.brief?.first_source || mode?.first_source);
   const link = alert ? evidenceLink(alert) : presentText(mode?.official_url);

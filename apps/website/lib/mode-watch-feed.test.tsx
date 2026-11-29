@@ -7,10 +7,20 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ModeWatchBoard } from "../app/flap-fourmeme/board.tsx";
 import {
+  UNCONFIRMED,
+  coreRules,
+  parseLauncherIndexPayload,
+  profileFromIndex,
+  raiseMatches,
+  ratioLabel,
+} from "./flap-launch-profile.ts";
+import { enrichModeWatchFeed } from "./flap-launcher-index.ts";
+import {
   EMPTY_COPY,
   PENDING,
   formatBeijing,
   parseModeWatchFeed,
+  pushTime,
   sourceStatusView,
   sourceStatusSummary,
   textOrPending,
@@ -211,7 +221,8 @@ test("board details show discovery time and core fields without cancelled intern
   const parsed = parseModeWatchFeed(FEED);
   assert.ok(parsed);
   const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
-  assert.match(html, /首次发现 2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /推送 待确认 · 发现 2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /推送时间/);
   assert.match(html, /2026-11-28 16:00:00 北京时间/);
   assert.match(html, /发现时间/);
   assert.match(html, /所属平台/);
@@ -434,4 +445,219 @@ test("board shows the original reminder first and later fills AI fields on the s
   assert.equal(html.includes("sk-"), false);
   assert.equal(html.includes("DEEPSEEK_API_KEY"), false);
   assert.equal((html.match(/示例玩法/g) || []).length > 0, true);
+});
+
+const SNOWBALL = JSON.parse(readFileSync(new URL("./fixtures/super-snowball-launcher-index.json", import.meta.url), "utf8"));
+const LAUNCHER = "0xb9135a13a23a92a2ae3217e721d384193f75b96d";
+const FACTORY = "0xa49b8a9e901b59e75ffa9458b4821abc8a6f7ede";
+
+test("launcher index keeps Super Snowball identity and does not invent chain fields", () => {
+  const items = parseLauncherIndexPayload(SNOWBALL);
+  assert.equal(items.length, 1);
+  const profile = profileFromIndex(items[0]!);
+  assert.equal(profile.chain_id, 56);
+  assert.equal(profile.title_zh, "超级雪球");
+  assert.equal(profile.title_en, "Super Snowball");
+  assert.equal(profile.launcher, LAUNCHER);
+  assert.equal(profile.factory, FACTORY);
+  assert.equal(profile.created_at, "2026-11-29T14:20:37.000Z");
+  assert.equal(profile.target_raise, "200");
+  assert.equal(profile.pool_token_ratio_bps, 714);
+  assert.equal(profile.package_name, null);
+  assert.equal(profile.predicted_token, null);
+  assert.equal(profile.identity_gate, null);
+  assert.equal(profile.fee_contract, null);
+  assert.equal(profile.refund_at, null);
+  assert.equal(profile.progress, null);
+  assert.equal(ratioLabel(714), "7.14%");
+  assert.equal(ratioLabel(10_000), "100%");
+  assert.equal(ratioLabel(5_000), "50%");
+  assert.equal(ratioLabel(710), "7.1%");
+  assert.equal(raiseMatches("0.01 BNB", "20,000", "200"), true);
+  assert.equal(raiseMatches("0.02 BNB", "20,000", "200"), false);
+  assert.equal(parseLauncherIndexPayload({ launcher: "not-an-address", factory: FACTORY, createdAt: 1795962037 }).length, 0);
+});
+
+test("push time uses source_time, then the official index time, and never the discovery time", () => {
+  assert.equal(pushTime({ source_time: "2026-11-29T14:20:37.000Z", launch: { created_at: "2026-11-29T14:20:41.000Z" } }), "2026-11-29 22:20:37 北京时间");
+  assert.equal(pushTime({ source_time: null, launch: { created_at: "2026-11-29T14:20:37.000Z" } }), "2026-11-29 22:20:37 北京时间");
+  assert.equal(pushTime({ source_time: "not-a-time", launch: { created_at: "2026-11-29T14:20:37.000Z" } }), PENDING);
+  assert.equal(pushTime({ source_time: null, launch: null }), UNCONFIRMED);
+  assert.equal(discoveryTime({ first_seen_at: "2026-11-29T14:20:41.000Z" }), "2026-11-29 22:20:41 北京时间");
+});
+
+function snowballFeed(extra: Record<string, unknown> = {}) {
+  return parseModeWatchFeed({
+    version: 1,
+    updated_at: "2026-11-29T14:21:00.000Z",
+    modes: [{
+      mode_id: "super-snowball",
+      platform: "Flap",
+      name: "超级雪球",
+      chain_id: 56,
+      contract_addresses: [LAUNCHER],
+      first_seen_at: "2026-11-29T14:20:41.000Z",
+      source_time: "2026-11-29T14:20:37.000Z",
+      stage_label: "未开盘",
+      official_url: `https://flap.sh/launcher/${LAUNCHER}?chain=bnb&lang=zh`,
+      ...extra,
+    }],
+    alerts: [],
+    sources: {},
+  });
+}
+
+test("super snowball card shows how to play and what to watch without inventing chain data", () => {
+  const parsed = snowballFeed();
+  assert.ok(parsed);
+  parsed.modes[0]!.launch = profileFromIndex(parseLauncherIndexPayload(SNOWBALL)[0]!);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.match(html, /Flap · BSC/);
+  assert.equal(html.includes("玩法简介"), false);
+  assert.equal(html.includes("结合 Agent ID"), false);
+  assert.match(html, /核心规则/);
+  assert.match(html, /认购：/);
+  assert.match(html, /每份0\.01 BNB，目标募集200 BNB。/);
+  assert.match(html, /资格：/);
+  assert.match(html, /Agent ID 基础额度20份，成功邀请一名首次参与者增加2份。/);
+  assert.match(html, /分配：/);
+  assert.match(html, /50%加池、35%销毁储备、15%运营。/);
+  assert.match(html, /交易：/);
+  assert.match(html, /买卖税3%，用于回购。/);
+  assert.match(html, /退款：/);
+  assert.match(html, /到期未开盘退本金及预存服务费，salt费不退。/);
+  assert.match(html, /要盯的合约/);
+  assert.match(html, /BSC Mainnet \(chainId: 56\)/);
+  assert.match(html, /超级雪球 \/ Super Snowball \(Flap Pool Launch\)/);
+  assert.match(html, /合约包/);
+  assert.match(html, new RegExp(LAUNCHER));
+  assert.match(html, new RegExp(FACTORY));
+  assert.match(html, /每份价格/);
+  assert.match(html, /0\.01 BNB/);
+  assert.match(html, /20,000/);
+  assert.match(html, /代币入池比例/);
+  assert.match(html, /7\.14%/);
+  assert.equal(html.includes("714%"), false);
+  assert.equal(html.includes("714 bps"), false);
+  assert.equal(html.includes("规则说明"), false);
+  assert.equal(html.includes("价格操纵"), false);
+  assert.equal(html.includes("人工恢复"), false);
+  assert.match(html, /推送时间/);
+  assert.match(html, /2026-11-29 22:20:37 北京时间/);
+  assert.match(html, /发现时间/);
+  assert.match(html, /2026-11-29 22:20:41 北京时间/);
+  assert.equal(html.includes("链上状态"), false);
+  assert.equal(html.includes("预计开盘代币 CA"), false);
+  assert.equal(html.includes("IdentityGate"), false);
+  assert.equal(html.includes("Trigger 服务费合约"), false);
+  assert.equal(html.includes("截止退款时间"), false);
+  assert.equal(html.includes("当前进度"), false);
+  assert.equal(html.includes("不调用公开 RPC"), false);
+  assert.equal(html.includes("0x97c5423cd7c10cb9ccf4074c69dcdfef4cb87777"), false);
+  assert.equal(html.includes("0xf80b7e7a4ad3f676b73f1de37af48b047859fcc8"), false);
+  assert.equal(html.includes("0xcf4ee25035cf883895110f367f5ba8172416a7f9"), false);
+  assert.equal(html.includes("0.0002"), false);
+  assert.equal(html.includes("super-snowball/0.1.7"), false);
+  assert.match(html, /<details class="ff-card-wrap" open=""/);
+});
+
+test("core rules stay short and only use facts present in that launch", () => {
+  const profile = profileFromIndex(parseLauncherIndexPayload(SNOWBALL)[0]!);
+  const other = "每份1 BNB，100份开盘。到期未开盘退本金。";
+  const rules = coreRules(other, { ...profile, summary_zh: other, target_raise: "100" });
+  assert.deepEqual(rules.map(rule => rule.label), ["认购", "退款"]);
+  assert.equal(rules[0]?.text, "每份1 BNB，目标募集100 BNB。");
+});
+
+test("index enrichment fills a flap card from the official launcher endpoint and leaves other chains alone", async () => {
+  const calls: string[] = [];
+  const fetchImpl = async (input: string) => {
+    const url = new URL(input);
+    calls.push(url.toString());
+    assert.equal(url.origin, "https://flap.sh");
+    assert.equal(url.pathname, "/api/launcher-index");
+    assert.equal(url.searchParams.get("chain"), "bnb");
+    if (url.searchParams.get("launcher") === LAUNCHER) return new Response(JSON.stringify(SNOWBALL), { status: 200 });
+    return new Response("no", { status: 404 });
+  };
+  const parsed = snowballFeed({ source_time: null, first_seen_at: "2026-11-29T14:20:41.000Z" });
+  assert.ok(parsed);
+  const enriched = await enrichModeWatchFeed(parsed, { fetch: fetchImpl, cache: new Map(), now: () => 1_000 });
+  assert.equal(enriched.modes[0]?.launch?.title_en, "Super Snowball");
+  assert.equal(enriched.modes[0]?.launch?.factory, FACTORY);
+  assert.equal(enriched.modes[0]?.launch?.predicted_token, null);
+  assert.equal(pushTime(enriched.modes[0]), "2026-11-29 22:20:37 北京时间");
+  assert.equal(discoveryTime(enriched.modes[0]), "2026-11-29 22:20:41 北京时间");
+  assert.equal(calls.length, 1);
+  const otherChain = parseModeWatchFeed({
+    modes: [{ mode_id: "other-chain", platform: "Flap", name: "超级雪球", chain_id: 1, contract_addresses: [LAUNCHER] }],
+    alerts: [],
+    sources: {},
+  });
+  assert.ok(otherChain);
+  const untouched = await enrichModeWatchFeed(otherChain, { fetch: fetchImpl, cache: new Map(), now: () => 2_000 });
+  assert.equal(untouched.modes[0]?.launch, null);
+  assert.equal(calls.length, 1);
+  const nameOnly = () => {
+    const feed = parseModeWatchFeed({
+      modes: [],
+      alerts: [{ id: "named", platform: "Flap", name: "超级雪球", change: "new_mode", contract_addresses: [] }],
+      sources: {},
+    });
+    assert.ok(feed);
+    return feed;
+  };
+  const named = await enrichModeWatchFeed(nameOnly(), {
+    fetch: async () => new Response(JSON.stringify({ items: [SNOWBALL] }), { status: 200 }),
+    cache: new Map(),
+    now: () => 3_000,
+  });
+  assert.equal(named.alerts[0]?.launch?.launcher, LAUNCHER);
+  const collided = await enrichModeWatchFeed(nameOnly(), {
+    fetch: async () => new Response(JSON.stringify({ items: [SNOWBALL, { ...SNOWBALL, launcher: "0x1111111111111111111111111111111111111111" }] }), { status: 200 }),
+    cache: new Map(),
+    now: () => 4_000,
+  });
+  assert.equal(collided.alerts[0]?.launch, null);
+  const failed = await enrichModeWatchFeed(snowballFeed({ source_time: null, launch: null }), {
+    fetch: async () => { throw new Error("down"); },
+    cache: new Map(),
+    now: () => 5_000,
+  });
+  assert.equal(failed.modes[0]?.launch, null);
+  assert.equal(pushTime(failed.modes[0]), UNCONFIRMED);
+});
+
+test("a recorded chain field is kept when the index does not have it", async () => {
+  const parsed = snowballFeed({
+    launch: {
+      predicted_token: "0x1111111111111111111111111111111111111111",
+      predicted_deployed: false,
+      fee_contract: "0x2222222222222222222222222222222222222222",
+      fee_wei: "200000000000000",
+      refund_at: "2026-12-14T14:20:37.000Z",
+      progress: "未开盘，已售 129/20,000 份",
+      progress_as_of: "2026-11-29T14:33:00.000Z",
+    },
+  });
+  assert.ok(parsed);
+  const enriched = await enrichModeWatchFeed(parsed, {
+    fetch: async () => new Response(JSON.stringify(SNOWBALL), { status: 200 }),
+    cache: new Map(),
+    now: () => 6_000,
+  });
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: enriched }} />);
+  assert.match(html, /0x1111111111111111111111111111111111111111（未部署）/);
+  assert.match(html, /0x2222222222222222222222222222222222222222（当前 getFee\(\) = 200000000000000 wei = 0\.0002 BNB）/);
+  assert.match(html, /1797258037（2026-12-14 22:20:37 北京时间）/);
+  assert.match(html, /截至 2026-11-29 22:33:00 北京时间：未开盘，已售 129\/20,000 份/);
+  assert.equal(html.includes("链上状态"), false);
+  assert.equal(enriched.modes[0]?.launch?.title_en, "Super Snowball");
+});
+
+test("launcher index client stays on the official https endpoint", () => {
+  const source = readFileSync(new URL("./flap-launcher-index.ts", import.meta.url), "utf8");
+  assert.equal(source.includes("MODE_WATCH_ALLOW_PUBLIC_RPC"), false);
+  assert.equal(source.includes("blxrbdn"), false);
+  assert.equal(/https?:\/\/(?!flap\.sh)/.test(source), false);
 });

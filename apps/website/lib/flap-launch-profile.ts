@@ -76,10 +76,16 @@ export interface LaunchRow {
   mono?: boolean;
 }
 
+export interface CoreRule {
+  label: string;
+  text: string;
+}
+
 export interface LaunchView {
   basics: LaunchRow[];
   play: LaunchRow[];
-  rules: string[];
+  intro: string | null;
+  core: CoreRule[];
   chainNote: string;
   chain: LaunchRow[];
   summaryHint: string | null;
@@ -393,10 +399,63 @@ function filled(label: string, value: string | null, extra?: { href?: string; mo
   };
 }
 
+function sourceText(summary: string | null, extraRules: string[]): string {
+  return [summary, ...extraRules].map(item => item?.trim()).filter((item): item is string => Boolean(item)).join("。");
+}
+
+function oneShortSentence(value: string | null | undefined): string | null {
+  const sentence = value?.split(/[。！？]/u)[0]?.trim();
+  if (!sentence || sentence.length > 42) return null;
+  return `${sentence}。`;
+}
+
+/** One sentence from a short AI intro, otherwise the mechanisms the official rules actually name. */
+export function playIntro(summary: string | null, aiIntro?: string | null): string | null {
+  const fromAi = oneShortSentence(aiIntro);
+  if (fromAi) return fromAi;
+  const text = summary ?? "";
+  const parts: string[] = [];
+  if (/Agent ID/u.test(text)) parts.push("Agent ID 准入");
+  if (/邀请/u.test(text)) parts.push("邀请奖励");
+  if (/释放当时储备|释放[^。]{0,8}储备/u.test(text)) parts.push("储备释放");
+  if (/回购/u.test(text)) parts.push(/自动回购/u.test(text) ? "自动回购" : "回购");
+  if (parts.length >= 2) {
+    const last = parts[parts.length - 1];
+    return `结合 ${parts.slice(0, -1).join("、")}及${last}的募资发射模式。`;
+  }
+  if (parts.length === 1) return `结合${parts[0]}的募资发射模式。`;
+  return oneShortSentence(summary);
+}
+
+export function coreRules(summary: string | null, profile: LaunchProfile, extraRules: string[] = []): CoreRule[] {
+  const text = sourceText(summary, extraRules);
+  const rules: CoreRule[] = [];
+  const price = text.match(/每份\s*([0-9]+(?:\.[0-9]+)?)\s*BNB/u);
+  const nativeTarget = !profile.quote_token || profile.quote_token === ZERO ? profile.target_raise : null;
+  if (price && nativeTarget) rules.push({ label: "认购", text: `每份${price[1]} BNB，目标募集${nativeTarget} BNB。` });
+  else if (price) rules.push({ label: "认购", text: `每份${price[1]} BNB。` });
+  else if (nativeTarget) rules.push({ label: "认购", text: `目标募集${nativeTarget} BNB。` });
+  const baseQuota = text.match(/Agent ID\s*基础\s*(\d+)\s*份/u);
+  const inviteQuota = text.match(/邀请增加\s*(\d+)\s*份/u);
+  if (baseQuota && inviteQuota) {
+    rules.push({ label: "资格", text: `Agent ID 基础额度${baseQuota[1]}份，成功邀请一名首次参与者增加${inviteQuota[1]}份。` });
+  } else if (baseQuota) {
+    rules.push({ label: "资格", text: `Agent ID 基础额度${baseQuota[1]}份。` });
+  }
+  const split = text.match(/(\d+%)\s*加池[、，]\s*(\d+%)\s*销毁储备[、，]\s*(\d+%)\s*运营/u);
+  if (split) rules.push({ label: "分配", text: `${split[1]}加池、${split[2]}销毁储备、${split[3]}运营。` });
+  const tax = text.match(/买卖税各\s*([0-9]+(?:\.[0-9]+)?)\s*%/u);
+  if (tax) rules.push({ label: "交易", text: /回购/u.test(text) ? `买卖税${tax[1]}%，用于回购。` : `买卖税${tax[1]}%。` });
+  const refund = text.match(/到期未开盘退[^。]{1,40}。/u);
+  if (refund) rules.push({ label: "退款", text: refund[0] });
+  return rules.slice(0, 6);
+}
+
 export function describeLaunch(
   profile: LaunchProfile,
   extraRules: string[],
   formatTime: (value: string | null) => string | null,
+  aiIntro?: string | null,
 ): LaunchView {
   const price = sharePrice(profile.summary_zh);
   const count = shareCount(profile.summary_zh);
@@ -416,22 +475,14 @@ export function describeLaunch(
   if (count) play.push({ label: "开盘份数", value: count });
   if (target) play.push({ label: "目标募集", value: target });
   if (ratio) play.push({ label: "代币入池比例", value: ratio });
-  const splitRules = splitZhSentences(profile.summary_zh);
-  const baseRules = splitRules.length ? splitRules : profile.summary_zh?.trim() ? [profile.summary_zh.trim()] : [];
-  const extra = extraRules.map(item => item.trim()).filter(Boolean).filter(item => !baseRules.some(rule => rule.includes(item) || item.includes(rule)));
-  const rules = [...baseRules, ...extra].slice(0, 30);
-  const hintBits = [
-    price ? `每份 ${price}` : null,
-    count ? `${count} 份` : null,
-    target ? `目标 ${target}` : null,
-  ].filter((item): item is string => Boolean(item));
   const refundAt = formatTime(profile.refund_at);
   const refundUnix = profile.refund_at ? Date.parse(profile.refund_at) : NaN;
   const progressAt = formatTime(profile.progress_as_of);
   return {
     basics,
     play,
-    rules,
+    intro: playIntro(profile.summary_zh, aiIntro),
+    core: coreRules(profile.summary_zh, profile, extraRules),
     chainNote: CHAIN_GAP_NOTE,
     chain: [
       filled("预计开盘代币 CA", predictedLine(profile), { mono: Boolean(profile.predicted_token) }),
@@ -440,14 +491,7 @@ export function describeLaunch(
       filled("截止退款时间", refundAt && Number.isFinite(refundUnix) ? `${Math.floor(refundUnix / 1000)}（${refundAt}）` : null),
       filled("当前进度", profile.progress ? (progressAt ? `截至 ${progressAt}：${profile.progress}` : profile.progress) : null),
     ],
-    summaryHint: hintBits.length ? hintBits.join(" · ") : null,
+    summaryHint: null,
   };
 }
 
-export function rulesCover(intro: string, rules: string[]): boolean {
-  if (!rules.length) return false;
-  const compact = (value: string) => value.replace(/\s+/g, "");
-  const blob = compact(rules.join(""));
-  const text = compact(intro);
-  return blob.includes(text) || text.includes(blob);
-}

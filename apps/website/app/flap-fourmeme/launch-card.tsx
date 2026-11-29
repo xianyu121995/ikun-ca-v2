@@ -14,11 +14,11 @@ function Rows({ rows }: { rows: LaunchRow[] }) {
 }
 
 export function LaunchSections({ view }: { view: LaunchView }) {
+  const watch = [...view.basics, ...view.play];
   return <div className="ff-launch">
-    <h3>基本信息</h3>
-    <Rows rows={view.basics} />
-    {view.play.length ? <><h3>怎么玩</h3><Rows rows={view.play} /></> : null}
-    {view.rules.length ? <><h3>规则说明</h3><ul className="ff-rules">{view.rules.map(line => <li key={line}>{line}</li>)}</ul></> : null}
+    {view.intro ? <><h3>玩法简介</h3><p className="ff-intro">{view.intro}</p></> : null}
+    {view.core.length ? <><h3>核心规则</h3><ul className="ff-rules">{view.core.map(rule => <li key={rule.label}><strong>{rule.label}：</strong>{rule.text}</li>)}</ul></> : null}
+    {watch.length ? <><h3>要盯的合约</h3><Rows rows={watch} /></> : null}
     <h3>链上状态</h3>
     <p className="ff-hint">{view.chainNote}</p>
     <Rows rows={view.chain} />

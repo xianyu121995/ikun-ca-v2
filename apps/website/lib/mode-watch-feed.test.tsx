@@ -9,7 +9,9 @@ import { ModeWatchBoard } from "../app/flap-fourmeme/board.tsx";
 import {
   CHAIN_GAP_NOTE,
   UNCONFIRMED,
+  coreRules,
   parseLauncherIndexPayload,
+  playIntro,
   profileFromIndex,
   raiseMatches,
   ratioLabel,
@@ -512,7 +514,21 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.ok(parsed);
   parsed.modes[0]!.launch = profileFromIndex(parseLauncherIndexPayload(SNOWBALL)[0]!);
   const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
-  assert.match(html, /基本信息/);
+  assert.match(html, /Flap · BSC/);
+  assert.match(html, /玩法简介/);
+  assert.match(html, /结合 Agent ID 准入、邀请奖励、储备释放及回购的募资发射模式。/);
+  assert.match(html, /核心规则/);
+  assert.match(html, /认购：/);
+  assert.match(html, /每份0\.01 BNB，目标募集200 BNB。/);
+  assert.match(html, /资格：/);
+  assert.match(html, /Agent ID 基础额度20份，成功邀请一名首次参与者增加2份。/);
+  assert.match(html, /分配：/);
+  assert.match(html, /50%加池、35%销毁储备、15%运营。/);
+  assert.match(html, /交易：/);
+  assert.match(html, /买卖税3%，用于回购。/);
+  assert.match(html, /退款：/);
+  assert.match(html, /到期未开盘退本金及预存服务费，salt费不退。/);
+  assert.match(html, /要盯的合约/);
   assert.match(html, /BSC Mainnet \(chainId: 56\)/);
   assert.match(html, /超级雪球 \/ Super Snowball \(Flap Pool Launch\)/);
   assert.match(html, /合约包/);
@@ -521,20 +537,17 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.match(html, /每份价格/);
   assert.match(html, /0\.01 BNB/);
   assert.match(html, /20,000/);
-  assert.match(html, /目标募集/);
-  assert.match(html, /200 BNB/);
   assert.match(html, /代币入池比例/);
   assert.match(html, /7\.14%/);
   assert.equal(html.includes("714%"), false);
   assert.equal(html.includes("714 bps"), false);
-  assert.match(html, /初售50%加池/);
+  assert.equal(html.includes("规则说明"), false);
+  assert.equal(html.includes("价格操纵"), false);
+  assert.equal(html.includes("人工恢复"), false);
   assert.match(html, /推送时间/);
   assert.match(html, /2026-11-29 22:20:37 北京时间/);
   assert.match(html, /发现时间/);
   assert.match(html, /2026-11-29 22:20:41 北京时间/);
-  assert.match(html, /怎么玩/);
-  assert.match(html, /规则说明/);
-  assert.match(html, /每份0\.01 BNB，20,000份开盘。/);
   assert.match(html, new RegExp(CHAIN_GAP_NOTE));
   assert.match(html, /预计开盘代币 CA/);
   assert.match(html, /IdentityGate \(Agent ID 校验\)/);
@@ -548,6 +561,18 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.equal(html.includes("0.0002"), false);
   assert.equal(html.includes("super-snowball/0.1.7"), false);
   assert.match(html, /<details class="ff-card-wrap" open=""/);
+});
+
+test("core rules stay short and only use facts present in that launch", () => {
+  const profile = profileFromIndex(parseLauncherIndexPayload(SNOWBALL)[0]!);
+  const other = "每份1 BNB，100份开盘。到期未开盘退本金。";
+  const rules = coreRules(other, { ...profile, summary_zh: other, target_raise: "100" });
+  assert.deepEqual(rules.map(rule => rule.label), ["认购", "退款"]);
+  assert.equal(rules[0]?.text, "每份1 BNB，目标募集100 BNB。");
+  assert.equal(playIntro(other), "每份1 BNB，100份开盘。");
+  const longAi = "这是一段超过四十二个字的分析所以不能整段铺在简介里，后面还有很多没有写进核心规则的细节需要收起来。";
+  assert.equal(playIntro(profile.summary_zh, longAi), "结合 Agent ID 准入、邀请奖励、储备释放及回购的募资发射模式。");
+  assert.equal(playIntro(profile.summary_zh, "这是一句短简介"), "这是一句短简介。");
 });
 
 test("index enrichment fills a flap card from the official launcher endpoint and leaves other chains alone", async () => {

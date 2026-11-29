@@ -3,7 +3,6 @@ import { Badge, EmptyState, Panel } from "@ikun/ui";
 import {
   chainLabel,
   describeLaunch,
-  rulesCover,
   splitZhSentences,
   type LaunchView,
 } from "../../lib/flap-launch-profile";
@@ -70,7 +69,15 @@ function formatLaunchTime(value: string | null): string | null {
 function launchView(alert?: ModeAlert, mode?: ModeCard): LaunchView | null {
   const profile = alert?.launch ?? mode?.launch;
   if (!profile) return null;
-  return describeLaunch(profile, alert?.rules ?? [], formatLaunchTime);
+  const analysis = alert?.ai_analysis || mode?.ai_analysis;
+  const aiIntro = analysis?.status === "ok" ? analysis.intro : null;
+  return describeLaunch(profile, alert?.rules ?? [], formatLaunchTime, aiIntro);
+}
+
+function chainShort(chainId: string | number | null | undefined): string | null {
+  if (String(chainId ?? "") === "56") return "BSC";
+  const label = chainLabel(chainId);
+  return label ? label.split(" (")[0] ?? null : null;
 }
 
 function timeMeta(alert?: ModeAlert, mode?: ModeCard): string {
@@ -85,12 +92,13 @@ function CoreDetails({ alert, mode }: { alert?: ModeAlert; mode?: ModeCard }) {
   const aiReady = analysis?.status === "ok";
   const intro = officialIntro(alert || mode || {});
   const view = launchView(alert, mode);
-  const bullets = view?.rules.length ? view.rules : splitZhSentences(intro);
-  const showIntro = Boolean(intro) && (!bullets.length || Boolean(view?.rules.length && !rulesCover(intro, view.rules)));
+  const bullets = view ? [] : splitZhSentences(intro);
+  const showIntro = Boolean(intro) && !bullets.length && !view?.intro;
   const highlight = alert ? changeHighlight(alert) : presentText(mode?.change_summary);
   const source = presentText(alert?.first_source || alert?.brief?.first_source || mode?.first_source);
   const link = alert ? evidenceLink(alert) : presentText(mode?.official_url);
   const chain = view ? null : chainLabel(alert?.chain_id ?? mode?.chain_id);
+  if (view) return <LaunchSections view={view} />;
   return <>
     <dl className="ff-grid">
       <PresentField label="玩法名称" value={name} />
@@ -119,12 +127,15 @@ function AlertCard({ alert }: { alert: ModeAlert }) {
   const platform = presentText(alert.brief?.platform || alert.platform);
   const stage = chineseStage(alert.brief?.stage_label || alert.stage_label);
   const pending = isPendingClue(alert);
-  const hint = launchView(alert)?.summaryHint;
-  return <details className="ff-alert" open={Boolean(alert.launch)}>
+  const launched = Boolean(alert.launch);
+  const where = [platform, chainShort(alert.chain_id ?? alert.launch?.chain_id)].filter(Boolean).join(" · ");
+  return <details className="ff-alert" open={launched}>
     <summary>
       <strong>{title}</strong>
       {pending ? <Badge tone="warning">待确认</Badge> : null}
-      <span className="ff-meta">{[platform, stage, hint].filter(Boolean).join(" · ")} · {timeMeta(alert)}</span>
+      {launched && stage ? <Badge tone="info">{stage}</Badge> : null}
+      <span className="ff-meta">{launched ? where : [platform, stage].filter(Boolean).join(" · ")}</span>
+      <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `推送时间 ${pushTime(alert)} · 发现时间 ${cardSeenTime(alert)}` : timeMeta(alert)}</span>
     </summary>
     <div className="ff-detail">
       <CoreDetails alert={alert} />
@@ -135,17 +146,18 @@ function AlertCard({ alert }: { alert: ModeAlert }) {
 function ModePanel({ mode }: { mode: ModeCard }) {
   const pending = isPendingClue({ verification_status: mode.verification_status });
   const view = launchView(undefined, mode);
-  const intro = officialIntro(mode);
-  const description = view?.rules.length && intro && rulesCover(intro, view.rules) ? undefined : intro || undefined;
-  const hint = view?.summaryHint;
-  return <details className="ff-card-wrap" open={Boolean(mode.launch)}>
+  const launched = Boolean(mode.launch);
+  const where = [presentText(mode.platform), chainShort(mode.chain_id ?? mode.launch?.chain_id)].filter(Boolean).join(" · ");
+  const stage = chineseStage(mode.stage_label);
+  return <details className="ff-card-wrap" open={launched}>
     <summary className="ff-card-summary">
       <span className="ff-card-title">{presentText(mode.name) || "未命名玩法"}</span>
       {pending ? <Badge tone="warning">待确认</Badge> : null}
-      {mode.stage_label && chineseStage(mode.stage_label) ? <Badge tone="info">{chineseStage(mode.stage_label)}</Badge> : null}
-      <span className="ff-meta">{hint ? `${hint} · ` : ""}{timeMeta(undefined, mode)}</span>
+      {stage ? <Badge tone="info">{stage}</Badge> : null}
+      {launched ? <span className="ff-meta">{where}</span> : null}
+      <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `推送时间 ${pushTime(mode)} · 发现时间 ${cardSeenTime(undefined, mode)}` : timeMeta(undefined, mode)}</span>
     </summary>
-    <Panel className="ff-card" title={presentText(mode.name) || "未命名玩法"} description={description}>
+    <Panel className="ff-card" title={launched ? undefined : presentText(mode.name) || "未命名玩法"} description={launched ? undefined : officialIntro(mode) || undefined}>
       <CoreDetails mode={mode} />
     </Panel>
   </details>;
@@ -180,7 +192,7 @@ export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterC
   const sources = feed.sources.filter(source => matchesSourceFilter(source, platformFilter));
   return <div className="ff-board">
     <h1 className="ff-title">FLAP/FOURMEME监控</h1>
-    <p className="ff-lead">同一玩法只保留一张卡片。每张卡分开标出推送时间（官方来源时间）和发现时间（我们第一次看到），都按北京时间。Flap 初售对上官方 Launcher 索引时，会把链、项目、要盯的合约和玩法说明拆开；索引没有的链上数字标成待确认，不编造。AI 初步分析完成后补在同一张卡上。信息不完整的有效线索仍会首报，并在标题旁标注「待确认」。</p>
+    <p className="ff-lead">同一玩法只保留一张卡片。每张卡分开标出推送时间和发现时间，都按北京时间。Flap 初售先给一句玩法简介和几条核心规则，合约与链上待确认放在后面。索引没有的链上数字标成待确认。信息不完整的有效线索仍会首报，并在标题旁标注「待确认」。</p>
     <div className="ff-meta">
       <Badge tone="info">最近更新 {formatBeijing(feed.updated_at)}</Badge>
       

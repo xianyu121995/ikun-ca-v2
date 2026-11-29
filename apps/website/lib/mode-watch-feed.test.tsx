@@ -21,6 +21,7 @@ import {
   formatBeijing,
   parseModeWatchFeed,
   pushTime,
+  cardSeenTime,
   sourceStatusView,
   sourceStatusSummary,
   textOrPending,
@@ -166,12 +167,12 @@ test("board explains a missing snapshot without inventing modes", () => {
 });
 
 
-test("discovery time uses first_seen_at in Beijing time and stays 待核实 when missing", () => {
+test("push time uses first_seen_at in Beijing time and stays 待核实 when missing", () => {
   const parsed = parseModeWatchFeed(FEED);
   assert.ok(parsed);
-  assert.equal(discoveryTime(parsed.modes[0]), "2026-11-28 16:00:00 北京时间");
-  assert.equal(discoveryTime(parsed.alerts[0]?.brief), "2026-11-28 15:00:00 北京时间");
-  assert.equal(discoveryTime({ first_seen_at: null }), PENDING);
+  assert.equal(pushTime(undefined, parsed.modes[0]), "2026-11-28 16:00:00 北京时间");
+  assert.equal(pushTime(parsed.alerts[0]), "2026-11-28 15:00:00 北京时间");
+  assert.equal(pushTime({ first_seen_at: null }), PENDING);
 });
 
 test("alert speech is only name and Chinese stage, without platform, priority letters, or analysis", () => {
@@ -221,10 +222,13 @@ test("board details show discovery time and core fields without cancelled intern
   const parsed = parseModeWatchFeed(FEED);
   assert.ok(parsed);
   const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
-  assert.match(html, /推送 待确认 · 发现 2026-11-28 16:00:00 北京时间/);
-  assert.match(html, /推送时间/);
-  assert.match(html, /2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /发现 待确认 · 推送 2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /发现 待确认 · 推送 2026-11-28 15:00:00 北京时间/);
+  const grid = html.slice(html.indexOf("ff-grid"));
+  assert.ok(grid.indexOf(">发现时间<") >= 0 && grid.indexOf(">发现时间<") < grid.indexOf(">推送时间<"));
   assert.match(html, /发现时间/);
+  assert.match(html, /2026-11-28 16:00:00 北京时间/);
+  assert.match(html, /推送时间/);
   assert.match(html, /所属平台/);
   assert.match(html, /本次发现/);
   assert.match(html, /发现来源/);
@@ -478,12 +482,14 @@ test("launcher index keeps Super Snowball identity and does not invent chain fie
   assert.equal(parseLauncherIndexPayload({ launcher: "not-an-address", factory: FACTORY, createdAt: 1795962037 }).length, 0);
 });
 
-test("push time uses source_time, then the official index time, and never the discovery time", () => {
-  assert.equal(pushTime({ source_time: "2026-11-29T14:20:37.000Z", launch: { created_at: "2026-11-29T14:20:41.000Z" } }), "2026-11-29 22:20:37 北京时间");
-  assert.equal(pushTime({ source_time: null, launch: { created_at: "2026-11-29T14:20:37.000Z" } }), "2026-11-29 22:20:37 北京时间");
-  assert.equal(pushTime({ source_time: "not-a-time", launch: { created_at: "2026-11-29T14:20:37.000Z" } }), PENDING);
-  assert.equal(pushTime({ source_time: null, launch: null }), UNCONFIRMED);
-  assert.equal(discoveryTime({ first_seen_at: "2026-11-29T14:20:41.000Z" }), "2026-11-29 22:20:41 北京时间");
+test("discovery time uses source_time, then the official index time, and push time stays on first_seen", () => {
+  assert.equal(discoveryTime({ source_time: "2026-11-29T14:20:37.000Z", launch: { created_at: "2026-11-29T14:20:41.000Z" } }), "2026-11-29 22:20:37 北京时间");
+  assert.equal(cardSeenTime({ source_time: "2026-11-29T14:20:37.000Z", launch: { created_at: "2026-11-29T14:20:41.000Z" } }), "2026-11-29 22:20:37 北京时间");
+  assert.equal(discoveryTime({ source_time: null, launch: { created_at: "2026-11-29T14:20:37.000Z" } }), "2026-11-29 22:20:37 北京时间");
+  assert.equal(discoveryTime({ source_time: "not-a-time", launch: { created_at: "2026-11-29T14:20:37.000Z" } }), PENDING);
+  assert.equal(discoveryTime({ source_time: null, launch: null }), UNCONFIRMED);
+  assert.equal(pushTime({ first_seen_at: "2026-11-29T14:20:41.000Z" }), "2026-11-29 22:20:41 北京时间");
+  assert.equal(pushTime(undefined, { first_seen_at: "2026-11-29T14:20:41.000Z" }), "2026-11-29 22:20:41 北京时间");
 });
 
 function snowballFeed(extra: Record<string, unknown> = {}) {
@@ -542,10 +548,9 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.equal(html.includes("规则说明"), false);
   assert.equal(html.includes("价格操纵"), false);
   assert.equal(html.includes("人工恢复"), false);
-  assert.match(html, /推送时间/);
-  assert.match(html, /2026-11-29 22:20:37 北京时间/);
-  assert.match(html, /发现时间/);
-  assert.match(html, /2026-11-29 22:20:41 北京时间/);
+  assert.match(html, /发现时间 2026-11-29 22:20:37 北京时间 · 推送时间 2026-11-29 22:20:41 北京时间/);
+  assert.equal(html.includes("推送时间 2026-11-29 22:20:37"), false);
+  assert.equal(html.includes("发现时间 2026-11-29 22:20:41"), false);
   assert.equal(html.includes("链上状态"), false);
   assert.equal(html.includes("预计开盘代币 CA"), false);
   assert.equal(html.includes("IdentityGate"), false);
@@ -558,7 +563,36 @@ test("super snowball card shows how to play and what to watch without inventing 
   assert.equal(html.includes("0xcf4ee25035cf883895110f367f5ba8172416a7f9"), false);
   assert.equal(html.includes("0.0002"), false);
   assert.equal(html.includes("super-snowball/0.1.7"), false);
-  assert.match(html, /<details class="ff-card-wrap" open=""/);
+  assert.match(html, /<details class="ff-card-wrap">/);
+  assert.equal(/<details class="ff-(?:card-wrap|alert)"[^>]*\sopen/.test(html), false);
+  assert.match(html, /核心规则/);
+  assert.match(html, /要盯的合约/);
+});
+
+test("launched alert cards also start collapsed with discovery before push", () => {
+  const parsed = parseModeWatchFeed({
+    modes: [],
+    alerts: [{
+      id: "snow-alert",
+      platform: "Flap",
+      name: "超级雪球",
+      change: "new_mode",
+      chain_id: 56,
+      stage_label: "未开盘",
+      source_time: "2026-11-29T14:20:37.000Z",
+      first_seen_at: "2026-11-29T14:20:41.000Z",
+      contract_addresses: [LAUNCHER],
+    }],
+    sources: {},
+  });
+  assert.ok(parsed);
+  parsed.alerts[0]!.launch = profileFromIndex(parseLauncherIndexPayload(SNOWBALL)[0]!);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: parsed }} />);
+  assert.match(html, /<details class="ff-alert">/);
+  assert.equal(/<details class="ff-alert"[^>]*\sopen/.test(html), false);
+  assert.match(html, /发现时间 2026-11-29 22:20:37 北京时间 · 推送时间 2026-11-29 22:20:41 北京时间/);
+  assert.match(html, /核心规则/);
+  assert.match(html, /7\.14%/);
 });
 
 test("core rules stay short and only use facts present in that launch", () => {
@@ -586,8 +620,9 @@ test("index enrichment fills a flap card from the official launcher endpoint and
   assert.equal(enriched.modes[0]?.launch?.title_en, "Super Snowball");
   assert.equal(enriched.modes[0]?.launch?.factory, FACTORY);
   assert.equal(enriched.modes[0]?.launch?.predicted_token, null);
-  assert.equal(pushTime(enriched.modes[0]), "2026-11-29 22:20:37 北京时间");
-  assert.equal(discoveryTime(enriched.modes[0]), "2026-11-29 22:20:41 北京时间");
+  assert.equal(discoveryTime(enriched.modes[0]), "2026-11-29 22:20:37 北京时间");
+  assert.equal(cardSeenTime(undefined, enriched.modes[0]), "2026-11-29 22:20:37 北京时间");
+  assert.equal(pushTime(undefined, enriched.modes[0]), "2026-11-29 22:20:41 北京时间");
   assert.equal(calls.length, 1);
   const otherChain = parseModeWatchFeed({
     modes: [{ mode_id: "other-chain", platform: "Flap", name: "超级雪球", chain_id: 1, contract_addresses: [LAUNCHER] }],
@@ -625,7 +660,8 @@ test("index enrichment fills a flap card from the official launcher endpoint and
     now: () => 5_000,
   });
   assert.equal(failed.modes[0]?.launch, null);
-  assert.equal(pushTime(failed.modes[0]), UNCONFIRMED);
+  assert.equal(discoveryTime(failed.modes[0]), UNCONFIRMED);
+  assert.equal(pushTime(undefined, failed.modes[0]), "2026-11-29 22:20:41 北京时间");
 });
 
 test("a recorded chain field is kept when the index does not have it", async () => {

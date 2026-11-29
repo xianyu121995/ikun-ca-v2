@@ -1,5 +1,6 @@
 /** Structured Flap Pool Launch fields for the monitor card.
- * 推送时间 is the official launcher createdAt. 发现时间 stays first_seen_at.
+ * 发现时间 is the official appearance time: source_time, else launcher createdAt.
+ * 推送时间 is first_seen_at, when the monitor wrote the row.
  * Chain reads (predicted token, IdentityGate, fee, refund, progress) stay empty
  * unless a snapshot already recorded them. This module never calls RPC.
  */

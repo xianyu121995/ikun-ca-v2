@@ -1,3 +1,5 @@
+import { parseStoredLaunch, UNCONFIRMED, type LaunchProfile } from "./flap-launch-profile";
+
 export const PENDING = "待核实";
 
 export type FeedLoadReason = "unconfigured" | "missing" | "invalid";
@@ -56,6 +58,7 @@ export interface ModeAlert {
   evidence: unknown[];
   material: boolean | null;
   ai_analysis: AiAnalysis | null;
+  launch: LaunchProfile | null;
   rest: Record<string, unknown>;
 }
 
@@ -96,6 +99,7 @@ export interface ModeCard {
   source_time: string | null;
   brief: ModeBrief | null;
   ai_analysis: AiAnalysis | null;
+  launch: LaunchProfile | null;
   rest: Record<string, unknown>;
 }
 
@@ -236,7 +240,7 @@ const ALERT_KNOWN = new Set([
   "id", "mode_id", "platform", "name", "brief", "change", "change_summary", "summary", "priority",
   "stage", "stage_label", "verification_status", "first_seen_at", "first_source", "first_evidence",
   "official_url", "participation_url", "chain_id", "contract_addresses", "source_time", "observed_at",
-  "identified_at", "saved_at", "rules", "evidence", "material", "ai_analysis",
+  "identified_at", "saved_at", "rules", "evidence", "material", "ai_analysis", "launch",
 ]);
 
 function leftover(row: Record<string, unknown>, known: Set<string>): Record<string, unknown> {
@@ -278,6 +282,7 @@ function parseAlert(value: unknown): ModeAlert | null {
     evidence: Array.isArray(row.evidence) ? row.evidence : [],
     material: typeof row.material === "boolean" ? row.material : null,
     ai_analysis: parseAiAnalysis(row.ai_analysis),
+    launch: parseStoredLaunch(row.launch),
     rest: leftover(row, ALERT_KNOWN),
   };
 }
@@ -300,7 +305,7 @@ const MODE_KNOWN = new Set([
   "participation_limit", "open_at", "close_at", "distribution_rules", "claim_rules", "unlock_rules", "sell_rules",
   "refund_rules", "chain_id", "contract_addresses", "abi_source", "participation_url", "official_url",
   "research_links", "pending_questions", "evidence_timeline", "last_updated_at", "first_seen_at", "first_source",
-  "first_evidence", "source_time", "brief", "ai_analysis",
+  "first_evidence", "source_time", "brief", "ai_analysis", "launch",
 ]);
 
 function parseMode(value: unknown): ModeCard | null {
@@ -345,6 +350,7 @@ function parseMode(value: unknown): ModeCard | null {
     source_time: asString(row.source_time),
     brief: parseBrief(row.brief),
     ai_analysis: parseAiAnalysis(row.ai_analysis),
+    launch: parseStoredLaunch(row.launch),
     rest: leftover(row, MODE_KNOWN),
   };
 }
@@ -422,6 +428,25 @@ export function parseModeWatchFeed(value: unknown): ModeWatchFeed | null {
 
 export function discoveryTime(value: { first_seen_at?: string | null } | null | undefined): string {
   return formatBeijing(value?.first_seen_at ?? null);
+}
+
+export function pushTime(value: { source_time?: string | null; launch?: { created_at?: string | null } | null } | null | undefined): string {
+  const recorded = asString(value?.source_time)?.trim();
+  if (recorded) return formatBeijing(recorded);
+  const indexed = asString(value?.launch?.created_at)?.trim();
+  if (indexed) {
+    const formatted = formatBeijing(indexed);
+    if (formatted !== PENDING) return formatted;
+  }
+  return UNCONFIRMED;
+}
+
+export function cardSeenTime(
+  alert?: { first_seen_at?: string | null; brief?: { first_seen_at?: string | null } | null } | null,
+  mode?: { first_seen_at?: string | null } | null,
+): string {
+  if (alert) return formatBeijing(alert.brief?.first_seen_at || alert.first_seen_at);
+  return formatBeijing(mode?.first_seen_at ?? null);
 }
 
 export type PlatformFilter = "all" | "Flap" | "Four.meme";

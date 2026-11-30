@@ -199,8 +199,25 @@ function chainIsBsc(ids: Array<string | number | null | undefined>): boolean {
   return present.length > 0 && present.every(id => String(id) === "56");
 }
 
+const FLAP_LAUNCHER_PATH = /^\/launcher\/(0x[a-fA-F0-9]{40})\/?$/i;
+
+/** BSC flap.sh `/launcher/{address}` pages soft-404 unless `chain` is set.
+ *  A stored link that already names a chain (`bnb`, `bnb-testnet`, …) is kept.
+ *  Other hosts and paths, including flap.sh `/apps/…`, are not launcher pages.
+ */
+function bareBscFlapLauncher(href: string): string | null {
+  const url = new URL(href);
+  if (url.hostname !== "flap.sh") return null;
+  const match = url.pathname.match(FLAP_LAUNCHER_PATH);
+  if (!match?.[1] || url.searchParams.get("chain")) return null;
+  return flapLauncherPage(match[1].toLowerCase());
+}
+
 /** Page a person can open for this card.
  *  A feed https official_url is used as stored.
+ *  A BSC card whose official_url is a flap.sh launcher path with no `chain`
+ *  is rewritten to the documented `?chain=bnb&lang=zh` page, because that
+ *  bare path is a Next.js soft 404.
  *  With no feed URL, a BSC Flap launcher links to its documented launch page.
  *  Anything else is omitted.
  */
@@ -213,7 +230,13 @@ export function officialSiteHref(item: {
 } | null | undefined): string | null {
   if (!item) return null;
   const listed = httpsPage(item.official_url);
-  if (listed) return listed;
+  if (listed) {
+    if (chainIsBsc([item.chain_id, item.launch?.chain_id])) {
+      const fixed = bareBscFlapLauncher(listed);
+      if (fixed) return fixed;
+    }
+    return listed;
+  }
   const platform = (item.brief?.platform || item.platform || "").trim().toLowerCase();
   if (platform && platform !== "flap") return null;
   if (!chainIsBsc([item.chain_id, item.launch?.chain_id])) return null;

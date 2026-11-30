@@ -695,9 +695,23 @@ test("a recorded chain field is kept when the index does not have it", async () 
 const CORLA = "0x665693d16fce1a5251dccc956fdbd415121b6ec7";
 const CORLA_PAGE = `https://flap.sh/launcher/${CORLA}?chain=bnb&lang=zh`;
 
-test("official site link uses a feed https url, otherwise the documented bsc flap launch page", () => {
+test("official site link rewrites a bare bsc flap launcher url and keeps other https urls", () => {
+  const four = "https://four.meme/token/0x19683a9d2a31508847a026dfe77f53a05a084444";
+  const apps = "https://flap.sh/apps/pool";
+  const already = `https://flap.sh/launcher/${CORLA}?chain=bnb&lang=en`;
+  const bnbOnly = `https://flap.sh/launcher/${CORLA}?chain=bnb`;
+  const testnet = `https://flap.sh/launcher/${CORLA}?chain=bnb-testnet&lang=zh`;
+  const bare = `https://flap.sh/launcher/${CORLA}`;
   assert.equal(officialSiteHref({ official_url: "https://flap.sh/example", chain_id: 56, launch: { launcher: LAUNCHER, chain_id: 56 } }), "https://flap.sh/example");
-  assert.equal(officialSiteHref({ official_url: "https://four.meme/token/0x19683a9d2a31508847a026dfe77f53a05a084444", platform: "Four.meme" }), "https://four.meme/token/0x19683a9d2a31508847a026dfe77f53a05a084444");
+  assert.equal(officialSiteHref({ official_url: four, platform: "Four.meme", chain_id: 56 }), four);
+  assert.equal(officialSiteHref({ official_url: apps, platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), apps);
+  assert.equal(officialSiteHref({ official_url: already, platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), already);
+  assert.equal(officialSiteHref({ official_url: bnbOnly, platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), bnbOnly);
+  assert.equal(officialSiteHref({ official_url: testnet, platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), testnet);
+  assert.equal(officialSiteHref({ official_url: bare, platform: "Flap", chain_id: 97, launch: { launcher: CORLA, chain_id: 97 } }), bare);
+  assert.equal(officialSiteHref({ official_url: bare, platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ official_url: `https://flap.sh/launcher/${CORLA.toUpperCase()}/`, platform: "Flap", chain_id: "56" }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ official_url: `https://flap.sh/launcher/${CORLA}?lang=zh`, platform: "Flap", chain_id: 56, launch: { launcher: LAUNCHER, chain_id: 56 } }), CORLA_PAGE);
   assert.equal(officialSiteHref({ platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), CORLA_PAGE);
   assert.equal(officialSiteHref({ platform: "Flap", chain_id: "56", launch: { launcher: `0x${CORLA.slice(2).toUpperCase()}`, chain_id: 56 } }), CORLA_PAGE);
   assert.equal(officialSiteHref({ chain_id: 56, launch: { launcher: CORLA, chain_id: null } }), CORLA_PAGE);
@@ -714,8 +728,9 @@ test("official site link uses a feed https url, otherwise the documented bsc fla
 });
 
 test("collapsed cards show 去官网看 when an official page is known and omit it otherwise", () => {
+  const fourPage = "https://four.meme/token/0x19683a9d2a31508847a026dfe77f53a05a084444";
   const corla = parseModeWatchFeed({
-    modes: [],
+    modes: [{ mode_id: "four-token", platform: "Four.meme", name: "Four 代币", chain_id: 56, official_url: fourPage }],
     alerts: [{
       id: "corla",
       platform: "Flap",
@@ -726,6 +741,7 @@ test("collapsed cards show 去官网看 when an official page is known and omit 
       verification_status: "pending",
       source_time: "2026-11-30T08:18:17.000Z",
       first_seen_at: "2026-11-30T08:19:16.000Z",
+      official_url: `https://flap.sh/launcher/${CORLA}`,
       launch: {
         chain_id: 56,
         launcher: CORLA,
@@ -743,6 +759,8 @@ test("collapsed cards show 去官网看 when an official page is known and omit 
   assert.equal(/<details class="ff-alert"[^>]*\sopen/.test(html), false);
   const href = CORLA_PAGE.replace(/&/g, "&amp;").replace(/[?]/g, "\\?");
   assert.match(html, new RegExp(`<a class="ff-site" href="${href}" target="_blank" rel="noopener noreferrer">去官网看</a>`));
+  assert.equal(html.includes(`href="https://flap.sh/launcher/${CORLA}"`), false);
+  assert.ok(html.includes(`<a class="ff-site" href="${fourPage}" target="_blank" rel="noopener noreferrer">去官网看</a>`));
   assert.match(html, /发现时间 2026-11-30 16:18:17 北京时间 · 推送时间 2026-11-30 16:19:16 北京时间/);
   assert.equal(html.includes("玩法简介"), false);
   assert.equal(html.includes("链上状态"), false);

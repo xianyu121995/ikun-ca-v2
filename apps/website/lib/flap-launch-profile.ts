@@ -348,9 +348,16 @@ export function targetLabel(target: string | null, quote: string | null): string
   return `${target}（报价代币 ${quote}）`;
 }
 
-function launcherHref(launcher: string | null): string | null {
+/** Flap launch page. Official docs: docs.flap.sh pool-launch UI is `/launcher/{launcher address}` on flap.sh.
+ *  `chain=bnb` selects BSC. Only call this for a launcher address already on chain id 56.
+ */
+export function flapLauncherPage(launcher: string | null | undefined): string | null {
   if (!launcher || !ADDRESS.test(launcher)) return null;
   return `https://flap.sh/launcher/${launcher.toLowerCase()}?chain=bnb&lang=zh`;
+}
+
+function launcherHref(launcher: string | null): string | null {
+  return flapLauncherPage(launcher);
 }
 
 function projectLine(profile: LaunchProfile): string {

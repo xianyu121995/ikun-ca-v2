@@ -17,6 +17,7 @@ import {
   isDefaultAlert,
   isPendingClue,
   officialIntro,
+  officialSiteHref,
   pushTime,
   safeHref,
   PLATFORM_FILTERS,
@@ -82,6 +83,22 @@ function timeMeta(alert?: ModeAlert, mode?: ModeCard): string {
   return `发现 ${cardSeenTime(alert, mode)} · 推送 ${pushTime(alert, mode)}`;
 }
 
+function OfficialSiteLink({ item }: { item: ModeAlert | ModeCard }) {
+  const href = officialSiteHref(item);
+  if (!href) return null;
+  return <a
+    className="ff-site"
+    href={href}
+    target="_blank"
+    rel="noopener noreferrer"
+    onClickCapture={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.open(href, "_blank", "noopener,noreferrer");
+    }}
+  >去官网看</a>;
+}
+
 function CoreDetails({ alert, mode }: { alert?: ModeAlert; mode?: ModeCard }) {
   const name = presentText(alert?.brief?.name || alert?.name || mode?.name);
   const platform = presentText(alert?.brief?.platform || alert?.platform || mode?.platform);
@@ -133,6 +150,7 @@ function AlertCard({ alert }: { alert: ModeAlert }) {
       {pending ? <Badge tone="warning">待确认</Badge> : null}
       {launched && stage ? <Badge tone="info">{stage}</Badge> : null}
       <span className="ff-meta">{launched ? where : [platform, stage].filter(Boolean).join(" · ")}</span>
+      <OfficialSiteLink item={alert} />
       <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `发现时间 ${cardSeenTime(alert)} · 推送时间 ${pushTime(alert)}` : timeMeta(alert)}</span>
     </summary>
     <div className="ff-detail">
@@ -153,6 +171,7 @@ function ModePanel({ mode }: { mode: ModeCard }) {
       {pending ? <Badge tone="warning">待确认</Badge> : null}
       {stage ? <Badge tone="info">{stage}</Badge> : null}
       {launched ? <span className="ff-meta">{where}</span> : null}
+      <OfficialSiteLink item={mode} />
       <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `发现时间 ${cardSeenTime(undefined, mode)} · 推送时间 ${pushTime(undefined, mode)}` : timeMeta(undefined, mode)}</span>
     </summary>
     <Panel className="ff-card" title={launched ? undefined : presentText(mode.name) || "未命名玩法"} description={launched ? undefined : officialIntro(mode) || undefined}>

@@ -33,6 +33,7 @@ import {
   discoveryTime,
   matchesPlatformFilter,
   matchesSourceFilter,
+  officialSiteHref,
 } from "./mode-watch-feed.ts";
 import { readModeWatchFeed } from "./mode-watch-feed-server.ts";
 
@@ -689,6 +690,73 @@ test("a recorded chain field is kept when the index does not have it", async () 
   assert.match(html, /截至 2026-11-29 22:33:00 北京时间：未开盘，已售 129\/20,000 份/);
   assert.equal(html.includes("链上状态"), false);
   assert.equal(enriched.modes[0]?.launch?.title_en, "Super Snowball");
+});
+
+const CORLA = "0x665693d16fce1a5251dccc956fdbd415121b6ec7";
+const CORLA_PAGE = `https://flap.sh/launcher/${CORLA}?chain=bnb&lang=zh`;
+
+test("official site link uses a feed https url, otherwise the documented bsc flap launch page", () => {
+  assert.equal(officialSiteHref({ official_url: "https://flap.sh/example", chain_id: 56, launch: { launcher: LAUNCHER, chain_id: 56 } }), "https://flap.sh/example");
+  assert.equal(officialSiteHref({ official_url: "https://four.meme/token/0x19683a9d2a31508847a026dfe77f53a05a084444", platform: "Four.meme" }), "https://four.meme/token/0x19683a9d2a31508847a026dfe77f53a05a084444");
+  assert.equal(officialSiteHref({ platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ platform: "Flap", chain_id: "56", launch: { launcher: `0x${CORLA.slice(2).toUpperCase()}`, chain_id: 56 } }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ chain_id: 56, launch: { launcher: CORLA, chain_id: null } }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ platform: "Flap", launch: { launcher: CORLA, chain_id: 56 } }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ platform: "Flap", chain_id: 1, launch: { launcher: CORLA, chain_id: 56 } }), null);
+  assert.equal(officialSiteHref({ platform: "Flap", chain_id: 56, launch: { launcher: "not-an-address", chain_id: 56 } }), null);
+  assert.equal(officialSiteHref({ platform: "Flap", chain_id: 56, launch: null }), null);
+  assert.equal(officialSiteHref({ platform: "Four.meme", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), null);
+  assert.equal(officialSiteHref({ platform: "Four.meme", chain_id: 56, contract_addresses: [CORLA] } as { platform: string; chain_id: number }), null);
+  assert.equal(officialSiteHref({ official_url: "http://flap.sh/launcher/" + CORLA, platform: "Flap", chain_id: 56, launch: null }), null);
+  assert.equal(officialSiteHref({ official_url: "javascript:alert(1)", platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), CORLA_PAGE);
+  assert.equal(officialSiteHref({ official_url: "https://user:pass@flap.sh/launcher/" + CORLA, platform: "Flap", chain_id: 56, launch: { launcher: CORLA, chain_id: 56 } }), CORLA_PAGE);
+  assert.equal(officialSiteHref(null), null);
+});
+
+test("collapsed cards show 去官网看 when an official page is known and omit it otherwise", () => {
+  const corla = parseModeWatchFeed({
+    modes: [],
+    alerts: [{
+      id: "corla",
+      platform: "Flap",
+      name: "Corla 募集发射",
+      change: "new_mode",
+      chain_id: 56,
+      stage_label: "待研究",
+      verification_status: "pending",
+      source_time: "2026-11-30T08:18:17.000Z",
+      first_seen_at: "2026-11-30T08:19:16.000Z",
+      launch: {
+        chain_id: 56,
+        launcher: CORLA,
+        title_zh: "Corla 募集发射",
+        title_en: "Corla Mint Launch",
+        target_raise: "3",
+        pool_token_ratio_bps: 5000,
+      },
+    }],
+    sources: {},
+  });
+  assert.ok(corla);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: corla }} />);
+  assert.match(html, /<details class="ff-alert">/);
+  assert.equal(/<details class="ff-alert"[^>]*\sopen/.test(html), false);
+  const href = CORLA_PAGE.replace(/&/g, "&amp;").replace(/[?]/g, "\\?");
+  assert.match(html, new RegExp(`<a class="ff-site" href="${href}" target="_blank" rel="noopener noreferrer">去官网看</a>`));
+  assert.match(html, /发现时间 2026-11-30 16:18:17 北京时间 · 推送时间 2026-11-30 16:19:16 北京时间/);
+  assert.equal(html.includes("玩法简介"), false);
+  assert.equal(html.includes("链上状态"), false);
+
+  const bare = parseModeWatchFeed({
+    modes: [{ mode_id: "four-only", platform: "Four.meme", name: "没有官网", chain_id: 56, contract_addresses: [CORLA] }],
+    alerts: [{ id: "no-url", platform: "Flap", name: "没有地址", change: "new_mode", chain_id: 56 }],
+    sources: {},
+  });
+  assert.ok(bare);
+  const quiet = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: bare }} />);
+  assert.equal(quiet.includes("去官网看"), false);
+  assert.equal(quiet.includes("flap.sh/launcher"), false);
+  assert.equal(quiet.includes("four.meme/token"), false);
 });
 
 test("launcher index client stays on the official https endpoint", () => {

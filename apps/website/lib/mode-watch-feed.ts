@@ -535,7 +535,7 @@ export function matchesPlatformFilter(item: { platform?: string | null; brief?: 
   return platform !== null && platform.toLowerCase() === filter.toLowerCase();
 }
 
-export const FLAP_ALERT_GROUP_LABELS = {
+const FLAP_ALERT_GROUP_LABELS = {
   vault: "金库与模板",
   fundraising: "募资与发射",
   curve: "内盘玩法",
@@ -545,6 +545,22 @@ export const FLAP_ALERT_GROUP_LABELS = {
 } as const;
 
 export type FlapAlertGroupId = keyof typeof FLAP_ALERT_GROUP_LABELS;
+
+const FOUR_ALERT_GROUP_LABELS = {
+  templates: "发射模板",
+  openFour: "OpenFour",
+  classic: "经典发射与升级",
+  official: "官方动态",
+  otherFour: "其他 Four.meme 动态",
+} as const;
+
+export type FourAlertGroupId = keyof typeof FOUR_ALERT_GROUP_LABELS;
+
+export interface AlertCategory<Id extends string> {
+  id: Id;
+  label: string;
+  alerts: readonly ModeAlert[];
+}
 
 function flapAlertGroup(alert: ModeAlert): FlapAlertGroupId {
   const source = (firstPresent(alert.first_source, alert.brief?.first_source) || "").toLowerCase();
@@ -568,23 +584,62 @@ function flapAlertGroup(alert: ModeAlert): FlapAlertGroupId {
   return "otherFlap";
 }
 
+function fourAlertGroup(alert: ModeAlert): FourAlertGroupId {
+  const proofSource = asString(asRecord(alert.first_evidence)?.source);
+  const source = firstPresent(alert.first_source, alert.brief?.first_source, proofSource)?.toLowerCase() ?? "";
+  if (/^four-(?:templates|create)(?:-|$)/.test(source)) return "templates";
+  if (source.startsWith("openfour-") || source === "github:four-meme-community/openfour-docs") return "openFour";
+  if (/^four-classic(?:-|$)/.test(source)) return "classic";
+  if (/^four-(?:announcements|docs)(?:-|$)|^x-(?:four|openfour)/.test(source)
+      || source === "github:four-meme-community/fourmeme-docs") return "official";
+
+  const href = safeHref(evidenceLink(alert));
+  if (href) {
+    const { hostname, pathname } = new URL(href);
+    if (hostname === "four.meme" || hostname === "www.four.meme") {
+      if (/^\/(?:meme-api\/v1\/public\/token_template|(?:en\/)?create-token)(?:\/|$)/i.test(pathname)) return "templates";
+      if (/^\/(?:en\/)?announcement(?:\/|$)/i.test(pathname)) return "official";
+    }
+    if (hostname === "openfour.dev" || hostname === "www.openfour.dev"
+        || (hostname === "github.com" && /^\/four-meme-community\/openfour-docs(?:\/|$)/i.test(pathname))) return "openFour";
+    if (hostname === "four-meme.gitbook.io"
+        || (hostname === "github.com" && /^\/four-meme-community\/fourmeme-docs(?:\/|$)/i.test(pathname))) return "official";
+  }
+  return "otherFour";
+}
+
 function alertPushTimestamp(alert: ModeAlert): number {
   return Date.parse(alert.brief?.first_seen_at || alert.first_seen_at || "") || 0;
 }
 
-export function groupFlapAlerts(alerts: readonly ModeAlert[]) {
-  const groups = new Map<FlapAlertGroupId, ModeAlert[]>();
+function groupAlerts<Id extends string>(
+  alerts: readonly ModeAlert[],
+  labels: Readonly<Record<Id, string>>,
+  classify: (alert: ModeAlert) => Id,
+  fallback: Id,
+): AlertCategory<Id>[] {
+  const groups = new Map<Id, ModeAlert[]>();
   for (const alert of alerts) {
-    const id = flapAlertGroup(alert);
+    const id = classify(alert);
     const group = groups.get(id);
     if (group) group.push(alert);
     else groups.set(id, [alert]);
   }
 
-  for (const members of groups.values()) {
+  return (Object.keys(labels) as Id[]).flatMap(id => {
+    const members = groups.get(id) ?? [];
+    if (id === fallback && members.length === 0) return [];
     members.sort((left, right) => alertPushTimestamp(right) - alertPushTimestamp(left));
-  }
-  return groups;
+    return [{ id, label: labels[id], alerts: members }];
+  });
+}
+
+export function groupFlapAlerts(alerts: readonly ModeAlert[]) {
+  return groupAlerts(alerts, FLAP_ALERT_GROUP_LABELS, flapAlertGroup, "otherFlap");
+}
+
+export function groupFourAlerts(alerts: readonly ModeAlert[]) {
+  return groupAlerts(alerts, FOUR_ALERT_GROUP_LABELS, fourAlertGroup, "otherFour");
 }
 
 // Live sources have no platform field. Attribute only by source names already seen on the feed; unattributed names stay in 全部.

@@ -46,8 +46,8 @@
 .ff-page .ff-card-wrap[open] > .ff-card-summary::before,
 .ff-page .ff-sources-panel[open] > summary::before { content: "▾"; }
 
-.ff-page .ff-flap-alerts { display: grid; gap: 12px; }
-.ff-page .ff-flap-alerts > .ff-note { margin: 0; }
+.ff-page .ff-category-alerts { display: grid; gap: 12px; }
+.ff-page .ff-category-alerts > .ff-note { margin: 0; }
 .ff-page .ff-alert-list { display: grid; gap: 8px; }
 
 .ff-page .ff-detail { padding: 0 12px 14px; }
@@ -117,7 +117,7 @@
   border-color: var(--ik-text, currentColor);
   background: var(--ik-panel);
 }
-.ff-page .ff-flap-categories button {
+.ff-page .ff-alert-categories button {
   display: inline-flex;
   gap: 8px;
   align-items: center;
@@ -127,7 +127,7 @@
   background: var(--ik-panel);
   font-size: 14px;
 }
-.ff-page .ff-flap-categories button[aria-pressed="true"] {
+.ff-page .ff-alert-categories button[aria-pressed="true"] {
   border-color: var(--ik-accent);
   background: var(--ik-success-bg);
   color: var(--ik-accent);

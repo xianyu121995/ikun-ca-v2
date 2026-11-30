@@ -14,6 +14,7 @@ import {
   cardSeenTime,
   evidenceLink,
   formatBeijing,
+  groupModeAlerts,
   isDefaultAlert,
   isPendingClue,
   officialIntro,
@@ -204,7 +205,7 @@ export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterC
     </div>;
   }
   const { feed } = load;
-  const alerts = feed.alerts.filter(alert => isDefaultAlert(alert) && matchesPlatformFilter(alert, platformFilter));
+  const alertGroups = groupModeAlerts(feed.alerts.filter(alert => isDefaultAlert(alert) && matchesPlatformFilter(alert, platformFilter)));
   const modes = feed.modes.filter(mode => matchesPlatformFilter(mode, platformFilter));
   const sources = feed.sources.filter(source => matchesSourceFilter(source, platformFilter));
   return <div className="ff-board">
@@ -217,7 +218,12 @@ export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterC
     <PlatformFilterBar value={platformFilter} onChange={onPlatformFilterChange} />
     <section className="ff-alerts">
       <h2>提醒</h2>
-      {alerts.length ? alerts.map((alert, index) => <AlertCard key={alert.id || `alert-${index}`} alert={alert} />) : <p className="ff-note">{feed.alerts.length ? "当前筛选下没有提醒。" : "当前没有提醒。"}</p>}
+      {alertGroups.length ? alertGroups.map(group => <details className="ff-alert-group" key={group.id}>
+        <summary><span>{group.label}</span><span className="ff-alert-count">{group.alerts.length} 条</span></summary>
+        <div className="ff-alert-group-items">
+          {group.alerts.map((alert, index) => <AlertCard key={alert.id || `alert-${index}`} alert={alert} />)}
+        </div>
+      </details>) : <p className="ff-note">{feed.alerts.length ? "当前筛选下没有提醒。" : "当前没有提醒。"}</p>}
     </section>
     <section className="ff-modes">
       <h2>玩法卡片</h2>

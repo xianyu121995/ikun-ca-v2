@@ -6,6 +6,7 @@
 .ff-page .ff-modes, .ff-page .ff-alerts { display: flex; flex-direction: column; gap: 12px; }
 
 /* details must stay in the default block flow; flex/grid on <details> breaks disclosure. */
+.ff-page .ff-alert-group,
 .ff-page .ff-alert,
 .ff-page .ff-card-wrap,
 .ff-page .ff-sources-panel {
@@ -17,6 +18,7 @@
 }
 
 .ff-page .ff-alert > summary,
+.ff-page .ff-alert-group > summary,
 .ff-page .ff-card-summary,
 .ff-page .ff-sources-panel > summary {
   display: flex;
@@ -29,10 +31,12 @@
 }
 
 .ff-page .ff-alert > summary::-webkit-details-marker,
+.ff-page .ff-alert-group > summary::-webkit-details-marker,
 .ff-page .ff-card-summary::-webkit-details-marker,
 .ff-page .ff-sources-panel > summary::-webkit-details-marker { display: none; }
 
 .ff-page .ff-alert > summary::before,
+.ff-page .ff-alert-group > summary::before,
 .ff-page .ff-card-summary::before,
 .ff-page .ff-sources-panel > summary::before {
   content: "▸";
@@ -43,8 +47,13 @@
 }
 
 .ff-page .ff-alert[open] > summary::before,
+.ff-page .ff-alert-group[open] > summary::before,
 .ff-page .ff-card-wrap[open] > .ff-card-summary::before,
 .ff-page .ff-sources-panel[open] > summary::before { content: "▾"; }
+
+.ff-page .ff-alert-group > summary { align-items: center; font-weight: 700; }
+.ff-page .ff-alert-count { margin-inline-start: auto; color: var(--ik-secondary); font-size: 13px; font-weight: 400; }
+.ff-page .ff-alert-group-items { display: grid; gap: 8px; padding: 0 12px 12px; }
 
 .ff-page .ff-detail { padding: 0 12px 14px; }
 .ff-page .ff-card-title { font-weight: 700; }

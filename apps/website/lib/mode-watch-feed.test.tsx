@@ -331,6 +331,47 @@ test("platform filter uses live Flap and Four.meme values and leaves unmatched s
   assert.equal(tag.includes("open"), false);
 });
 
+test("one reminders panel groups Flap by topic, with newest pushes first inside each group", () => {
+  const alerts = [
+    { id: "vault-old", name: "旧模板提醒", first_source: "flap-vault-factories-bsc", first_seen_at: "2026-11-30T14:39:01+08:00" },
+    { id: "presale", name: "超募预售提醒", first_source: "flap-launcher-index-bsc-testnet" },
+    { id: "vault-new", name: "TCG 抽卡提醒", first_source: "flap-vault-store-bsc", first_seen_at: "2026-11-30T22:57:06+08:00" },
+    { id: "curve", name: "Agent ID 门槛提醒", first_source: "flap-curve-bsc" },
+    { id: "app", name: "ONE 小程序提醒", official_url: "https://flap.sh/apps/one" },
+    { id: "config", name: "新增计价资产提醒", first_source: "flap-pool-quotes-bsc" },
+    { id: "unknown", name: "未分类提醒", first_source: "flap-docs-index" },
+  ].map(alert => ({ ...alert, platform: "Flap", change: "new_mode" }));
+  const feed = parseModeWatchFeed({ ...FEED, modes: [], alerts: [...alerts, {
+    id: "four", name: "Four 单独的提醒", platform: "Four.meme", change: "new_mode",
+  }] });
+  assert.ok(feed);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} />);
+  assert.equal(html.match(/<h2>提醒<\/h2>/g)?.length, 1);
+  const groups = html.split('<details class="ff-alert-group">').slice(1);
+  const expected = [
+    ["金库与模板", "TCG 抽卡提醒", "旧模板提醒"],
+    ["募资与发射", "超募预售提醒"],
+    ["内盘玩法", "Agent ID 门槛提醒"],
+    ["Flap Apps", "ONE 小程序提醒"],
+    ["平台配置", "新增计价资产提醒"],
+    ["其他 Flap 动态", "未分类提醒"],
+    ["Four.meme", "Four 单独的提醒"],
+  ];
+  assert.equal(groups.length, expected.length);
+  expected.forEach(([label, ...names], index) => {
+    const group = groups[index]!;
+    assert.ok(group.startsWith(`<summary><span>${label}</span><span class="ff-alert-count">${names.length} 条</span></summary>`));
+    let position = 0;
+    for (const name of names) {
+      const next = group.indexOf(`>${name}<`, position);
+      assert.ok(next > position, `${label} is missing ${name} in the expected order`);
+      position = next;
+    }
+  });
+  const flapOnly = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} platformFilter="Flap" />);
+  assert.ok(!flapOnly.includes("Four 单独的提醒"));
+});
+
 test("voice speaks first appearance, stage changes, and substantive new rules, not ordinary amount churn", () => {
   const parsed = parseModeWatchFeed(FEED);
   assert.ok(parsed);

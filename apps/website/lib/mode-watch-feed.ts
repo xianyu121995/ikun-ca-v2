@@ -1,4 +1,4 @@
-import { parseStoredLaunch, UNCONFIRMED, type LaunchProfile } from "./flap-launch-profile";
+import { flapLauncherPage, parseStoredLaunch, UNCONFIRMED, type LaunchProfile } from "./flap-launch-profile";
 
 export const PENDING = "待核实";
 
@@ -184,6 +184,40 @@ export function safeHref(value: unknown): string | null {
     return null;
   }
   return null;
+}
+
+function httpsPage(value: unknown): string | null {
+  const href = safeHref(value);
+  if (!href) return null;
+  const url = new URL(href);
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  return url.toString();
+}
+
+function chainIsBsc(ids: Array<string | number | null | undefined>): boolean {
+  const present = ids.filter(id => id !== null && id !== undefined && id !== "");
+  return present.length > 0 && present.every(id => String(id) === "56");
+}
+
+/** Page a person can open for this card.
+ *  A feed https official_url is used as stored.
+ *  With no feed URL, a BSC Flap launcher links to its documented launch page.
+ *  Anything else is omitted.
+ */
+export function officialSiteHref(item: {
+  official_url?: string | null;
+  platform?: string | null;
+  chain_id?: string | number | null;
+  brief?: { platform?: string | null } | null;
+  launch?: Pick<LaunchProfile, "launcher" | "chain_id"> | null;
+} | null | undefined): string | null {
+  if (!item) return null;
+  const listed = httpsPage(item.official_url);
+  if (listed) return listed;
+  const platform = (item.brief?.platform || item.platform || "").trim().toLowerCase();
+  if (platform && platform !== "flap") return null;
+  if (!chainIsBsc([item.chain_id, item.launch?.chain_id])) return null;
+  return flapLauncherPage(item.launch?.launcher);
 }
 
 export type SourceStatusView = { label: "未启用" | "失败" | "部分成功" | "正常" | "待核实"; tone: "neutral" | "danger" | "warning" | "success" };

@@ -86,6 +86,7 @@
 .ff-page .ff-rules { margin: 0; padding-left: 18px; }
 .ff-page .ff-rules li { margin: 4px 0; }
 .ff-page .ff-times { flex-basis: 100%; }
+.ff-page .ff-site { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 @media (max-width: 640px) {
   .ff-page .ff-grid { grid-template-columns: 1fr; }
 }

@@ -6,7 +6,6 @@
 .ff-page .ff-modes, .ff-page .ff-alerts { display: flex; flex-direction: column; gap: 12px; }
 
 /* details must stay in the default block flow; flex/grid on <details> breaks disclosure. */
-.ff-page .ff-alert-group,
 .ff-page .ff-alert,
 .ff-page .ff-card-wrap,
 .ff-page .ff-sources-panel {
@@ -18,7 +17,6 @@
 }
 
 .ff-page .ff-alert > summary,
-.ff-page .ff-alert-group > summary,
 .ff-page .ff-card-summary,
 .ff-page .ff-sources-panel > summary {
   display: flex;
@@ -31,12 +29,10 @@
 }
 
 .ff-page .ff-alert > summary::-webkit-details-marker,
-.ff-page .ff-alert-group > summary::-webkit-details-marker,
 .ff-page .ff-card-summary::-webkit-details-marker,
 .ff-page .ff-sources-panel > summary::-webkit-details-marker { display: none; }
 
 .ff-page .ff-alert > summary::before,
-.ff-page .ff-alert-group > summary::before,
 .ff-page .ff-card-summary::before,
 .ff-page .ff-sources-panel > summary::before {
   content: "▸";
@@ -47,13 +43,12 @@
 }
 
 .ff-page .ff-alert[open] > summary::before,
-.ff-page .ff-alert-group[open] > summary::before,
 .ff-page .ff-card-wrap[open] > .ff-card-summary::before,
 .ff-page .ff-sources-panel[open] > summary::before { content: "▾"; }
 
-.ff-page .ff-alert-group > summary { align-items: center; font-weight: 700; }
-.ff-page .ff-alert-count { margin-inline-start: auto; color: var(--ik-secondary); font-size: 13px; font-weight: 400; }
-.ff-page .ff-alert-group-items { display: grid; gap: 8px; padding: 0 12px 12px; }
+.ff-page .ff-flap-alerts { display: grid; gap: 12px; }
+.ff-page .ff-flap-alerts > .ff-note { margin: 0; }
+.ff-page .ff-alert-list { display: grid; gap: 8px; }
 
 .ff-page .ff-detail { padding: 0 12px 14px; }
 .ff-page .ff-card-title { font-weight: 700; }
@@ -121,6 +116,30 @@
 .ff-page .ff-filter button.is-active {
   border-color: var(--ik-text, currentColor);
   background: var(--ik-panel);
+}
+.ff-page .ff-flap-categories button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--ik-panel);
+  font-size: 14px;
+}
+.ff-page .ff-flap-categories button[aria-pressed="true"] {
+  border-color: var(--ik-accent);
+  background: var(--ik-success-bg);
+  color: var(--ik-accent);
+}
+.ff-page .ff-alert-count {
+  min-width: 1.65em;
+  border: 1px solid var(--ik-border);
+  border-radius: 4px;
+  color: var(--ik-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .ff-page .ff-evidence { margin: 10px 0 0; }

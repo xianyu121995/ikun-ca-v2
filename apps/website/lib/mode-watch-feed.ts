@@ -535,20 +535,18 @@ export function matchesPlatformFilter(item: { platform?: string | null; brief?: 
   return platform !== null && platform.toLowerCase() === filter.toLowerCase();
 }
 
-const ALERT_GROUP_LABELS = {
+export const FLAP_ALERT_GROUP_LABELS = {
   vault: "金库与模板",
   fundraising: "募资与发射",
   curve: "内盘玩法",
   apps: "Flap Apps",
   configuration: "平台配置",
   otherFlap: "其他 Flap 动态",
-  four: "Four.meme",
-  other: "其他提醒",
 } as const;
 
-type AlertGroupId = keyof typeof ALERT_GROUP_LABELS;
+export type FlapAlertGroupId = keyof typeof FLAP_ALERT_GROUP_LABELS;
 
-function flapAlertGroup(alert: ModeAlert): AlertGroupId {
+function flapAlertGroup(alert: ModeAlert): FlapAlertGroupId {
   const source = (firstPresent(alert.first_source, alert.brief?.first_source) || "").toLowerCase();
   if (/^flap-(?:pool-quotes|site|upgrades)(?:-|$)/.test(source)) return "configuration";
   if (/^flap-vault(?:-|$)/.test(source)) return "vault";
@@ -574,22 +572,19 @@ function alertPushTimestamp(alert: ModeAlert): number {
   return Date.parse(alert.brief?.first_seen_at || alert.first_seen_at || "") || 0;
 }
 
-export function groupModeAlerts(alerts: readonly ModeAlert[]) {
-  const groups = new Map<AlertGroupId, ModeAlert[]>();
+export function groupFlapAlerts(alerts: readonly ModeAlert[]) {
+  const groups = new Map<FlapAlertGroupId, ModeAlert[]>();
   for (const alert of alerts) {
-    const platform = itemPlatform(alert)?.toLowerCase();
-    const id = platform === "flap" ? flapAlertGroup(alert) : platform === "four.meme" ? "four" : "other";
+    const id = flapAlertGroup(alert);
     const group = groups.get(id);
     if (group) group.push(alert);
     else groups.set(id, [alert]);
   }
 
-  return (Object.keys(ALERT_GROUP_LABELS) as AlertGroupId[]).flatMap(id => {
-    const members = groups.get(id);
-    if (!members) return [];
+  for (const members of groups.values()) {
     members.sort((left, right) => alertPushTimestamp(right) - alertPushTimestamp(left));
-    return [{ id, label: ALERT_GROUP_LABELS[id], alerts: members }];
-  });
+  }
+  return groups;
 }
 
 // Live sources have no platform field. Attribute only by source names already seen on the feed; unattributed names stay in 全部.

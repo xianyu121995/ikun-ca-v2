@@ -129,18 +129,74 @@ function CoreDetails({ alert, mode }: { alert?: ModeAlert; mode?: ModeCard }) {
       </> : <>
         <PresentField label="玩法介绍" value={showIntro ? intro : null} />
         <PresentField label="本次发现" value={highlight && highlight !== intro ? highlight : (alert ? highlight : null)} />
-        <PresentField label="发现来源" value={source} />
-        <PresentField label="原始证据" value={link} />
       </>}
+      <PresentField label="发现来源" value={source} />
+      <PresentField label="原始证据" value={link} />
     </dl>
     {view ? <LaunchSections view={view} /> : bullets.length ? <div className="ff-launch"><h3>规则说明</h3><ul className="ff-rules">{bullets.map(line => <li key={line}>{line}</li>)}</ul></div> : null}
   </>;
 }
 
+function briefLine(...values: unknown[]): string | null {
+  for (const value of values) {
+    const line = presentText(value)?.replace(/\s+/gu, " ");
+    if (!line || /^(?:待确认|暂无|未知|null|tba|n\/a)[。.]?$/iu.test(line)) continue;
+    return line.length > 125 ? `${line.slice(0, 124)}…` : line;
+  }
+  return null;
+}
+
+function stageBrief(stage: string | null, rawStage: string | null, pending: boolean, chainId: unknown, openAt?: string | null) {
+  if (String(chainId) === "97" || /测试网|测试中|测试阶段/u.test(stage || "")) {
+    return { label: "测试中", next: "等主网公告或正式项目；测试不等于正式开放。" };
+  }
+  if (pending) return { label: "阶段待核实", next: "先核对官方说明或链上记录。" };
+  if (rawStage?.toUpperCase() === "CREATE_PAUSED" || /创建暂停|暂停创建/u.test(stage || "")) {
+    return { label: "模板已登记，创建暂停", next: "等创建解禁或官方公布正式首发项目。" };
+  }
+  if (!stage) return { label: "阶段待核实", next: "先核对官方说明或链上记录。" };
+  if (/^(已结束|已取消|已退款|募集失败|认购结束)$/u.test(stage)) {
+    return { label: stage, next: "本阶段已结束；后续安排以官方公告为准。" };
+  }
+  if (/^(开放参与|认购中|募集中|开放认购|初售中)$/u.test(stage)) {
+    return { label: stage, next: "先核对资格、价格和额度；开放参与不等于已开盘。" };
+  }
+  if (/^(已开盘|可交易|交易已开放)$/u.test(stage)) {
+    return { label: stage, next: "核对正式代币与交易池，再决定是否参与。" };
+  }
+  if (stage === "已上线") return { label: "已上线 · 尚未核实正式开盘", next: "先确认正式项目和开盘状态。" };
+  if (/未开盘|未开放|待开盘|预告/u.test(stage)) {
+    return { label: stage, next: openAt ? `已记录开放时间：${openAt}。是否开放以现场为准。` : "等官方公布开放时间或正式开盘条件。" };
+  }
+  return { label: stage, next: "核对官方详情；仅凭这一状态不能判断可否交易。" };
+}
+
+function ProjectAtGlance({ item, pending }: { item: ModeAlert | ModeCard; pending: boolean }) {
+  const analysis = item.ai_analysis?.status === "ok" ? item.ai_analysis : null;
+  const mode = "participation_method" in item ? item : null;
+  const alert = "rules" in item ? item : null;
+  const view = launchView(alert ?? undefined, mode ?? undefined);
+  const rawStage = item.stage || item.brief?.stage || null;
+  const status = stageBrief(chineseStage(item.stage_label || item.brief?.stage_label || rawStage), rawStage, pending, item.chain_id ?? item.launch?.chain_id, mode ? formatLaunchTime(mode.open_at) : null);
+  const intro = briefLine(analysis?.intro, item.launch?.summary_zh, officialIntro(item));
+  const novelty = briefLine(analysis?.innovation, alert ? changeHighlight(alert) : mode?.change_summary);
+  const participation = briefLine(
+    [mode?.participation_method, mode?.participation_cost].map(value => briefLine(value)).filter(Boolean).join("；"),
+    view?.core.find(rule => rule.label === "认购")?.text,
+    analysis?.participation,
+  );
+  return <span className="ff-at-glance">
+    <span><b>做什么：</b>{intro || "玩法还没核实，先看来源。"}</span>
+    {novelty && novelty !== intro ? <span><b>新在哪：</b>{novelty}</span> : null}
+    <span><b>到哪一步：</b>{status.label}</span>
+    {participation ? <span><b>怎么参与：</b>{participation}</span> : null}
+    <span><b>下一步：</b>{status.next}</span>
+  </span>;
+}
+
 function AlertCard({ alert }: { alert: ModeAlert }) {
   const title = presentText(alert.brief?.name || alert.name) || "未命名玩法";
   const platform = presentText(alert.brief?.platform || alert.platform);
-  const stage = chineseStage(alert.brief?.stage_label || alert.stage_label);
   const pending = isPendingClue(alert);
   const launched = Boolean(alert.launch);
   const where = [platform, chainShort(alert.chain_id ?? alert.launch?.chain_id)].filter(Boolean).join(" · ");
@@ -148,10 +204,10 @@ function AlertCard({ alert }: { alert: ModeAlert }) {
     <summary>
       <strong>{title}</strong>
       {pending ? <Badge tone="warning">待确认</Badge> : null}
-      {launched && stage ? <Badge tone="info">{stage}</Badge> : null}
-      <span className="ff-meta">{launched ? where : [platform, stage].filter(Boolean).join(" · ")}</span>
+      <span className="ff-meta">{where}</span>
       <OfficialSiteLink item={alert} />
       <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `发现时间 ${cardSeenTime(alert)} · 推送时间 ${pushTime(alert)}` : timeMeta(alert)}</span>
+      <ProjectAtGlance item={alert} pending={pending} />
     </summary>
     <div className="ff-detail">
       <CoreDetails alert={alert} />
@@ -164,15 +220,14 @@ function ModePanel({ mode }: { mode: ModeCard }) {
   const view = launchView(undefined, mode);
   const launched = Boolean(mode.launch);
   const where = [presentText(mode.platform), chainShort(mode.chain_id ?? mode.launch?.chain_id)].filter(Boolean).join(" · ");
-  const stage = chineseStage(mode.stage_label);
   return <details className="ff-card-wrap">
     <summary className="ff-card-summary">
       <span className="ff-card-title">{presentText(mode.name) || "未命名玩法"}</span>
       {pending ? <Badge tone="warning">待确认</Badge> : null}
-      {stage ? <Badge tone="info">{stage}</Badge> : null}
-      {launched ? <span className="ff-meta">{where}</span> : null}
+      {where ? <span className="ff-meta">{where}</span> : null}
       <OfficialSiteLink item={mode} />
       <span className={launched ? "ff-times" : "ff-meta"}>{launched ? `发现时间 ${cardSeenTime(undefined, mode)} · 推送时间 ${pushTime(undefined, mode)}` : timeMeta(undefined, mode)}</span>
+      <ProjectAtGlance item={mode} pending={pending} />
     </summary>
     <Panel className="ff-card" title={launched ? undefined : presentText(mode.name) || "未命名玩法"} description={launched ? undefined : officialIntro(mode) || undefined}>
       <CoreDetails mode={mode} />
@@ -209,7 +264,7 @@ export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterC
   const sources = feed.sources.filter(source => matchesSourceFilter(source, platformFilter));
   return <div className="ff-board">
     <h1 className="ff-title">FLAP/FOURMEME监控</h1>
-    <p className="ff-lead">同一玩法只保留一张卡片。每张卡分开标出推送时间和发现时间，都按北京时间。Flap 初售先给几条核心规则，要盯的合约放在后面。快照里没有的链上数字不占位。信息不完整的有效线索仍会首报，并在标题旁标注「待确认」。</p>
+    <p className="ff-lead">先看项目做什么、到了哪一步、怎么参与。展开卡片查看完整规则和来源。</p>
     <div className="ff-meta">
       <Badge tone="info">最近更新 {formatBeijing(feed.updated_at)}</Badge>
       

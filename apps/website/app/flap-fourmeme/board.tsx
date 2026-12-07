@@ -14,6 +14,8 @@ import {
   cardSeenTime,
   evidenceLink,
   formatBeijing,
+  groupFlapAlerts,
+  groupFourAlerts,
   isDefaultAlert,
   isPendingClue,
   officialIntro,
@@ -25,7 +27,10 @@ import {
   matchesSourceFilter,
   sourceStatusSummary,
   sourceStatusView,
+  type AlertCategory,
   type FeedLoad,
+  type FlapAlertGroupId,
+  type FourAlertGroupId,
   type ModeAlert,
   type ModeCard,
   type PlatformFilter,
@@ -251,7 +256,52 @@ function PlatformFilterBar({ value, onChange }: { value: PlatformFilter; onChang
   </div>;
 }
 
-export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterChange }: { load: FeedLoad; platformFilter?: PlatformFilter; onPlatformFilterChange?: (value: PlatformFilter) => void }) {
+function AlertList({ alerts }: { alerts: readonly ModeAlert[] }) {
+  return <div className="ff-alert-list">
+    {alerts.map((alert, index) => <AlertCard key={alert.id || `alert-${index}`} alert={alert} />)}
+  </div>;
+}
+
+function CategorizedAlerts<Id extends string>({ platform, categories, value, onChange }: {
+  platform: Exclude<PlatformFilter, "all">;
+  categories: readonly AlertCategory<Id>[];
+  value?: Id;
+  onChange?: (value: Id) => void;
+}) {
+  const selected = categories.find(category => category.id === value)
+    ?? categories.find(category => category.alerts.length > 0)
+    ?? categories[0];
+
+  return <div className="ff-category-alerts">
+    <div className="ff-filter ff-alert-categories" role="group" aria-label={`${platform} 提醒分类`}>
+      {categories.map(category => <button
+        key={category.id}
+        type="button"
+        aria-pressed={category.id === selected.id}
+        onClick={() => onChange?.(category.id)}
+      >{category.label}<span className="ff-alert-count">{category.alerts.length}</span></button>)}
+    </div>
+    {selected.alerts.length ? <AlertList key={selected.id} alerts={selected.alerts} /> : <p className="ff-note">这个板块暂无提醒。</p>}
+  </div>;
+}
+
+export function ModeWatchBoard({
+  load,
+  platformFilter = "all",
+  onPlatformFilterChange,
+  flapAlertGroup,
+  onFlapAlertGroupChange,
+  fourAlertGroup,
+  onFourAlertGroupChange,
+}: {
+  load: FeedLoad;
+  platformFilter?: PlatformFilter;
+  onPlatformFilterChange?: (value: PlatformFilter) => void;
+  flapAlertGroup?: FlapAlertGroupId;
+  onFlapAlertGroupChange?: (value: FlapAlertGroupId) => void;
+  fourAlertGroup?: FourAlertGroupId;
+  onFourAlertGroupChange?: (value: FourAlertGroupId) => void;
+}) {
   if (!load.ok) {
     return <div className="ff-board">
       <h1 className="ff-title">FLAP/FOURMEME监控</h1>
@@ -272,7 +322,9 @@ export function ModeWatchBoard({ load, platformFilter = "all", onPlatformFilterC
     <PlatformFilterBar value={platformFilter} onChange={onPlatformFilterChange} />
     <section className="ff-alerts">
       <h2>提醒</h2>
-      {alerts.length ? alerts.map((alert, index) => <AlertCard key={alert.id || `alert-${index}`} alert={alert} />) : <p className="ff-note">{feed.alerts.length ? "当前筛选下没有提醒。" : "当前没有提醒。"}</p>}
+      {platformFilter === "Flap" && <CategorizedAlerts key="Flap" platform="Flap" categories={groupFlapAlerts(alerts)} value={flapAlertGroup} onChange={onFlapAlertGroupChange} />}
+      {platformFilter === "Four.meme" && <CategorizedAlerts key="Four.meme" platform="Four.meme" categories={groupFourAlerts(alerts)} value={fourAlertGroup} onChange={onFourAlertGroupChange} />}
+      {platformFilter === "all" && (alerts.length ? <AlertList alerts={alerts} /> : <p className="ff-note">{feed.alerts.length ? "当前筛选下没有提醒。" : "当前没有提醒。"}</p>)}
     </section>
     <section className="ff-modes">
       <h2>玩法卡片</h2>

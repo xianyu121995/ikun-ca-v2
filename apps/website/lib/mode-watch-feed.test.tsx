@@ -331,6 +331,141 @@ test("platform filter uses live Flap and Four.meme values and leaves unmatched s
   assert.equal(tag.includes("open"), false);
 });
 
+test("Flap category buttons show only the selected reminders, newest first", () => {
+  const alerts = [
+    { id: "vault-old", name: "旧模板提醒", first_source: "flap-vault-factories-bsc", first_seen_at: "2026-11-30T14:39:01+08:00" },
+    { id: "presale", name: "超募预售提醒", first_source: "flap-launcher-index-bsc-testnet" },
+    { id: "vault-new", name: "TCG 抽卡提醒", first_source: "flap-vault-store-bsc", first_seen_at: "2026-11-30T22:57:06+08:00" },
+    { id: "curve", name: "Agent ID 门槛提醒", first_source: "flap-curve-bsc" },
+    { id: "app", name: "ONE 小程序提醒", official_url: "https://flap.sh/apps/one" },
+    { id: "config", name: "新增计价资产提醒", first_source: "flap-pool-quotes-bsc" },
+    { id: "unknown", name: "未分类提醒", first_source: "flap-docs-index" },
+  ].map(alert => ({ ...alert, platform: "Flap", change: "new_mode" }));
+  const feed = parseModeWatchFeed({ ...FEED, modes: [], alerts: [...alerts, {
+    id: "four", name: "Four 单独的提醒", platform: "Four.meme", change: "new_mode",
+  }] });
+  assert.ok(feed);
+  const flapOnly = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} platformFilter="Flap" />);
+  assert.match(flapOnly, /aria-label="Flap 提醒分类"/);
+  assert.doesNotMatch(flapOnly, /aria-label="Four\.meme 提醒分类"/);
+  const labels = ["金库与模板", "募资与发射", "内盘玩法", "Flap Apps", "平台配置", "其他 Flap 动态"];
+  for (const label of labels) {
+    const button = flapOnly.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find(markup => markup.includes(label));
+    assert.ok(button, `Missing category button for ${label}`);
+    assert.ok(button.includes(`aria-pressed="${label === "金库与模板"}"`));
+  }
+  const newest = flapOnly.indexOf(">TCG 抽卡提醒<");
+  const oldest = flapOnly.indexOf(">旧模板提醒<");
+  assert.ok(newest >= 0 && oldest > newest);
+  for (const alert of alerts.filter(alert => !alert.id.startsWith("vault-"))) {
+    assert.ok(!flapOnly.includes(`>${alert.name}<`));
+  }
+  assert.doesNotMatch(flapOnly, /Four 单独的提醒/);
+
+  const fundraising = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} platformFilter="Flap" flapAlertGroup="fundraising" />);
+  const fundraisingButton = fundraising.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find(markup => markup.includes("募资与发射"));
+  assert.ok(fundraisingButton?.includes('aria-pressed="true"'));
+  assert.match(fundraising, />超募预售提醒</);
+  assert.doesNotMatch(fundraising, /TCG 抽卡提醒|旧模板提醒/);
+
+  const all = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} />);
+  assert.equal(all.match(/<h2>提醒<\/h2>/g)?.length, 1);
+  assert.doesNotMatch(all, /aria-label="(?:Flap|Four\.meme) 提醒分类"/);
+  assert.match(all, />Four 单独的提醒</);
+  for (const alert of alerts) {
+    assert.ok(all.includes(`>${alert.name}<`), `Missing ${alert.name} from all reminders`);
+  }
+
+  const fourOnly = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} platformFilter="Four.meme" />);
+  assert.match(fourOnly, /aria-label="Four\.meme 提醒分类"/);
+  assert.doesNotMatch(fourOnly, /aria-label="Flap 提醒分类"|TCG 抽卡提醒|超募预售提醒/);
+  assert.match(fourOnly, />Four 单独的提醒</);
+
+  const sparseFeed = { ...feed, alerts: feed.alerts.filter(alert => alert.id === "presale") };
+  const sparse = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: sparseFeed }} platformFilter="Flap" />);
+  const sparseButtons = sparse.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+  for (const label of labels.slice(0, -1)) {
+    const button = sparseButtons.find(markup => markup.includes(label));
+    assert.ok(button, `Missing category button for ${label} in sparse feed`);
+    assert.ok(button.includes(`aria-pressed="${label === "募资与发射"}"`));
+  }
+  assert.ok(!sparseButtons.some(markup => markup.includes("其他 Flap 动态")));
+
+  const emptyCategory = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: sparseFeed }} platformFilter="Flap" flapAlertGroup="vault" />);
+  const vaultButton = emptyCategory.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find(markup => markup.includes("金库与模板"));
+  assert.ok(vaultButton?.includes('aria-pressed="true"'));
+  assert.match(emptyCategory, /这个板块暂无提醒/);
+  assert.doesNotMatch(emptyCategory, /超募预售提醒/);
+});
+
+test("Four.meme shares the Flap category interaction and preserves legacy reminders", () => {
+  const fourAlerts = [
+    { id: "four-template-old", name: "Royalty", category: "templates", first_source: "four-templates", first_seen_at: "2026-11-30T14:39:01+08:00" },
+    { id: "four-template-new", name: "早期记录中的发射模板", category: "templates", first_evidence: { url: "https://four.meme/meme-api/v1/public/token_template/search" }, first_seen_at: "2026-11-30T22:57:06+08:00" },
+    { id: "four-create-page", name: "官网发射页旧提醒", category: "templates", first_evidence: { url: "https://four.meme/en/create-token" } },
+    { id: "four-open", name: "OpenFour 链上提醒", category: "openFour", brief: { first_source: "openfour-anubis" } },
+    { id: "four-classic", name: "经典工厂升级提醒", category: "classic", first_evidence: { source: "four-classic-upgrades" } },
+    { id: "four-official", name: "Four 官方公告提醒", category: "official", first_source: "four-announcements" },
+    { id: "four-official-page", name: "官网公告页旧提醒", category: "official", first_evidence: { url: "https://four.meme/en/announcement" } },
+    { id: "four-legacy", name: "未归类的 Four 旧提醒", category: "otherFour", first_source: "legacy-four-import" },
+  ];
+  const feed = parseModeWatchFeed({
+    ...FEED,
+    modes: [],
+    alerts: [
+      ...fourAlerts.map(alert => ({ ...alert, platform: "Four.meme", change: "new_mode" })),
+      { id: "flap-only", name: "仅 Flap 的金库提醒", platform: "Flap", change: "new_mode", first_source: "flap-vault-bsc" },
+    ],
+  });
+  assert.ok(feed);
+  const load = { ok: true, feed } as const;
+  const defaultFour = renderToStaticMarkup(<ModeWatchBoard load={load} platformFilter="Four.meme" />);
+  assert.match(defaultFour, /aria-label="Four\.meme 提醒分类"/);
+  assert.doesNotMatch(defaultFour, /aria-label="Flap 提醒分类"|仅 Flap 的金库提醒/);
+  const latest = defaultFour.indexOf(">早期记录中的发射模板<");
+  assert.ok(latest >= 0 && defaultFour.indexOf(">Royalty<") > latest);
+
+  const categories = [
+    ["templates", "发射模板"],
+    ["openFour", "OpenFour"],
+    ["classic", "经典发射与升级"],
+    ["official", "官方动态"],
+    ["otherFour", "其他 Four.meme 动态"],
+  ] as const;
+  for (const [category, label] of categories) {
+    const html = category === "templates" ? defaultFour : renderToStaticMarkup(
+      <ModeWatchBoard load={load} platformFilter="Four.meme" fourAlertGroup={category} />,
+    );
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    for (const [, groupLabel] of categories) {
+      const button = buttons.find(markup => markup.includes(groupLabel));
+      assert.ok(button, `Missing category button for ${groupLabel}`);
+      assert.ok(button.includes(`aria-pressed="${groupLabel === label}"`));
+    }
+    for (const alert of fourAlerts) {
+      assert.equal(html.includes(`>${alert.name}<`), alert.category === category, `${label}: ${alert.name}`);
+    }
+  }
+
+  const all = renderToStaticMarkup(<ModeWatchBoard load={load} fourAlertGroup="official" />);
+  assert.doesNotMatch(all, /aria-label="(?:Flap|Four\.meme) 提醒分类"/);
+  assert.match(all, />仅 Flap 的金库提醒</);
+  for (const alert of fourAlerts) {
+    assert.ok(all.includes(`>${alert.name}<`), `Missing ${alert.name} from all reminders`);
+  }
+
+  const sparseFeed = { ...feed, alerts: feed.alerts.filter(alert => alert.id === "four-classic") };
+  const sparse = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed: sparseFeed }} platformFilter="Four.meme" />);
+  const sparseButtons = sparse.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+  for (const [category, label] of categories.slice(0, -1)) {
+    const button = sparseButtons.find(markup => markup.includes(label));
+    assert.ok(button, `Missing category button for ${label} in sparse feed`);
+    assert.ok(button.includes(`aria-pressed="${category === "classic"}"`));
+  }
+  assert.ok(!sparseButtons.some(button => button.includes("其他 Four.meme 动态")));
+  assert.match(sparse, />经典工厂升级提醒</);
+});
+
 test("voice speaks first appearance, stage changes, and substantive new rules, not ordinary amount churn", () => {
   const parsed = parseModeWatchFeed(FEED);
   assert.ok(parsed);

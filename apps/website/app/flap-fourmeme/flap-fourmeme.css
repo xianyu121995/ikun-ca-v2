@@ -46,6 +46,10 @@
 .ff-page .ff-card-wrap[open] > .ff-card-summary::before,
 .ff-page .ff-sources-panel[open] > summary::before { content: "▾"; }
 
+.ff-page .ff-category-alerts { display: grid; gap: 12px; }
+.ff-page .ff-category-alerts > .ff-note { margin: 0; }
+.ff-page .ff-alert-list { display: grid; gap: 8px; }
+
 .ff-page .ff-detail { padding: 0 12px 14px; }
 .ff-page .ff-card-title { font-weight: 700; }
 .ff-page .ff-card-wrap .ff-card { border: 0; box-shadow: none; }
@@ -112,6 +116,30 @@
 .ff-page .ff-filter button.is-active {
   border-color: var(--ik-text, currentColor);
   background: var(--ik-panel);
+}
+.ff-page .ff-alert-categories button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--ik-panel);
+  font-size: 14px;
+}
+.ff-page .ff-alert-categories button[aria-pressed="true"] {
+  border-color: var(--ik-accent);
+  background: var(--ik-success-bg);
+  color: var(--ik-accent);
+}
+.ff-page .ff-alert-count {
+  min-width: 1.65em;
+  border: 1px solid var(--ik-border);
+  border-radius: 4px;
+  color: var(--ik-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .ff-page .ff-evidence { margin: 10px 0 0; }

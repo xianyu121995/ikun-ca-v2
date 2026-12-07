@@ -13,7 +13,7 @@ import {
   userIdFromVoicePreferenceKey,
   writeFlapVoiceChoice,
 } from "../../lib/flap-voice-preference";
-import { alertSpeechText, createAlertVoiceGate, type FeedLoad, type ModeAlert, type ModeWatchFeed, type PlatformFilter } from "../../lib/mode-watch-feed";
+import { alertSpeechText, createAlertVoiceGate, type FeedLoad, type FlapAlertGroupId, type FourAlertGroupId, type ModeAlert, type ModeWatchFeed, type PlatformFilter } from "../../lib/mode-watch-feed";
 import { ModeWatchBoard } from "./board";
 
 const FEED_PATH = "/api/v1/mode-watch/feed";
@@ -21,6 +21,8 @@ const FEED_PATH = "/api/v1/mode-watch/feed";
 export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
   const [load, setLoad] = useState<FeedLoad>(initial);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("all");
+  const [flapAlertGroup, setFlapAlertGroup] = useState<FlapAlertGroupId>();
+  const [fourAlertGroup, setFourAlertGroup] = useState<FourAlertGroupId>();
   const controller = useSiteVoice();
   const gate = useRef(createAlertVoiceGate());
   const pending = useRef<ModeAlert[]>([]);
@@ -109,5 +111,13 @@ export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
     };
   }, [controller]);
 
-  return <ModeWatchBoard load={load} platformFilter={platformFilter} onPlatformFilterChange={setPlatformFilter} />;
+  return <ModeWatchBoard
+    load={load}
+    platformFilter={platformFilter}
+    onPlatformFilterChange={setPlatformFilter}
+    flapAlertGroup={flapAlertGroup}
+    onFlapAlertGroupChange={setFlapAlertGroup}
+    fourAlertGroup={fourAlertGroup}
+    onFourAlertGroupChange={setFourAlertGroup}
+  />;
 }

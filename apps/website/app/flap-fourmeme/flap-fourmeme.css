@@ -119,3 +119,15 @@
 .ff-page .ff-evidence pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .ff-page .ff-alert summary .ik-badge,
 .ff-page .ff-card-summary .ik-badge { margin-left: 6px; }
+
+.ff-page .ff-at-glance {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 3px 0 3px 1.9em;
+  color: var(--ik-secondary);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.ff-page .ff-at-glance b { color: var(--ik-text); font-weight: 600; }

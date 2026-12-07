@@ -783,3 +783,25 @@ test("launcher index client stays on the official https endpoint", () => {
   assert.equal(source.includes("blxrbdn"), false);
   assert.equal(/https?:\/\/(?!flap\.sh)/.test(source), false);
 });
+
+
+test("project preview stays visible and distinguishes creation, participation and trading", () => {
+  const feed = parseModeWatchFeed({
+    modes: [
+      { mode_id: "a", name: "4Gacha", platform: "Four.meme", stage: "CREATE_PAUSED",
+        summary: "用交易积分抽奖。", participation_method: "交易积累积分" },
+      { mode_id: "b", name: "募集", stage_label: "开放参与" },
+      { mode_id: "c", name: "测试", chain_id: 97, stage_label: "已开盘" },
+      { mode_id: "d", name: "模板", stage_label: "已上线" },
+      { mode_id: "e", name: "缺状态" },
+    ],
+  });
+  assert.ok(feed);
+  const html = renderToStaticMarkup(<ModeWatchBoard load={{ ok: true, feed }} />);
+  const summaries = Array.from(html.matchAll(/<summary[^>]*>(.*?)<\/summary>/gs), match => match[1] ?? "");
+  assert.ok(summaries.some(card => card.includes("4Gacha") && card.includes("用交易积分抽奖") && card.includes("模板已登记，创建暂停") && card.includes("交易积累积分")));
+  assert.ok(summaries.some(card => card.includes("开放参与不等于已开盘")));
+  assert.ok(summaries.some(card => card.includes("测试不等于正式开放")));
+  assert.ok(summaries.some(card => card.includes("尚未核实正式开盘")));
+  assert.ok(summaries.some(card => card.includes("阶段待核实")));
+});

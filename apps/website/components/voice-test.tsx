@@ -1,6 +1,6 @@
 'use client';
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
-import {Button, createWebSpeechPort, type TrackingVoiceController} from '@ikun/ui';
+import {Button, createWebSpeechPort, voicePlaybackErrorText, type TrackingVoiceController} from '@ikun/ui';
 
 /** One explicit local audition. It never creates a feed event or changes voice preferences. */
 export function VoiceTest({controller}: {controller: TrackingVoiceController}) {
@@ -33,7 +33,7 @@ export function VoiceTest({controller}: {controller: TrackingVoiceController}) {
       speech.speak('这是 ikun 语音测试。Voice test, one two three.',{
         start:()=>{if(generation.current===ticket)setMessage('浏览器正在播放试听。');},
         end:()=>finish('浏览器已完成试听；如果没有听见，请检查站点静音、Windows 音量和输出设备。'),
-        error:()=>finish('浏览器播放试听失败，请检查声音设置和本机音色。'),
+        error:reason=>finish('浏览器播放试听失败。' + voicePlaybackErrorText(reason ?? 'unknown') + '。'),
       });
     }}>{busy?'试听中…':'试听语音'}</Button>
     <p role="status" className="ik-hint">{message}</p>

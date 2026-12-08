@@ -151,7 +151,7 @@ test("same-page reconnect resumes prior activation, keeps account mutes and drop
 });
 test("manual off, logout, a new session/page and lifecycle suspension cannot auto-resume", () => {
   for (const stop of [f => f.voice.disable(), f => f.voice.setSession(null),
-    f => f.voice.setSession({...session, epoch:'new-page'}), f => f.voice.suspend(), f => f.voice.reloadPreferences()]) {
+    f => f.voice.setSession({...session, epoch:'new-page'}), f => f.voice.suspend()]) {
     const f = fixture(); f.enable(); f.voice.setStreamConnected(false, session); stop(f);
     f.voice.setStreamConnected(true, session);
     assert.equal(f.voice.resumeAfterReconnect(session, true), false); assert.equal(f.voice.getSnapshot().armed, false);
@@ -161,15 +161,18 @@ test("manual off, logout, a new session/page and lifecycle suspension cannot aut
   const fresh = fixture({storage}); assert.equal(fresh.voice.getSnapshot().enabled, true);
   assert.equal(fresh.voice.resumeAfterReconnect(session, true), false); fresh.voice.destroy();
 });
-test("reconnect never unlocks unavailable speech, a browser rejection or an old identity", async () => {
-  const f = fixture(); f.enable(); f.send(); await flush(); f.speech.error();
+test("reconnect respects browser rejection, availability and the current identity", async () => {
+  const f = fixture(); f.enable(); f.send(); await flush(); f.speech.hooks.error("not-allowed");
   f.voice.setStreamConnected(false, session); f.voice.setStreamConnected(true, session);
   assert.equal(f.voice.resumeAfterReconnect(session, true), false); assert.equal(f.voice.getSnapshot().status, 'failed');
   f.enable(); f.voice.setStreamConnected(false, session);
   assert.equal(f.voice.resumeAfterReconnect(session, true), false);
   f.voice.setStreamConnected(true, session); f.speech.state='no-local-voice';
-  assert.equal(f.voice.resumeAfterReconnect(session, true), false);
-  f.speech.state='available'; assert.equal(f.voice.resumeAfterReconnect({...session,epoch:'old'}, true), false); f.voice.destroy();
+  assert.equal(f.voice.resumeAfterReconnect(session, true), true);
+  assert.equal(f.voice.getSnapshot().status, "no-local-voice");
+  assert.equal(f.send(2), false);
+  f.speech.state='available'; f.speech.observer(); assert.equal(f.voice.getSnapshot().status, "ready");
+  assert.equal(f.voice.resumeAfterReconnect({...session,epoch:'old'}, true), false); f.voice.destroy();
 });
 test("global and per-subscription disabled events are dropped and never buffered for later", async () => {
   const f = fixture(); assert.equal(f.send(), false); f.enable(); assert.equal(f.send(), false);
@@ -191,13 +194,24 @@ test("metadata timeout aborts at four seconds and ignores even a successful late
   const f = fixture({ resolveMetadata: (c, context) => { signal = context.signal; return new Promise(resolve => { answer = () => resolve(metadata(c)); }); } });
   f.enable(); f.send(); await flush(); f.clock.advance(4000); assert.equal(signal.aborted, true); answer(); await flush(); assert.equal(f.speech.calls.length, 0); assert.equal(f.voice.getSnapshot().queued, 0); f.voice.destroy();
 });
-test("speech error and missing browser callbacks fail closed without retrying or blocking the feed", async () => {
-  for (const error of [true, false]) { const f = fixture(); f.enable(); f.send(); await flush(); if (error) f.speech.error(); else f.clock.advance(30000); assert.equal(f.voice.getSnapshot().status, "failed"); assert.equal(f.voice.getSnapshot().armed, false); assert.equal(f.send(2), false); assert.equal(f.speech.calls.length, 1); f.voice.destroy(); }
+test("speech error and missing browser callbacks cancel that utterance without retrying it", async () => {
+  for (const reason of ["unknown", "timeout"]) {
+    const f = fixture();
+    f.enable(); f.send(); await flush();
+    if (reason === "timeout") f.clock.advance(30000); else f.speech.error();
+    assert.equal(f.voice.getSnapshot().status, "failed");
+    assert.equal(f.voice.getSnapshot().playback_error, reason);
+    assert.equal(f.voice.getSnapshot().armed, true);
+    assert.equal(f.send(), false);
+    assert.equal(f.speech.calls.length, 1);
+    f.voice.destroy();
+  }
 });
 test("native queued speech that never started is cancelled when its event TTL expires", async () => {
   const f = fixture(); f.speech.startImmediately = false; f.enable(); f.send(); await flush();
   assert.equal(f.voice.getSnapshot().status, "starting"); const before = f.speech.cancellations;
-  f.clock.elapseWithoutTimers(30000); f.voice.tick(); assert.ok(f.speech.cancellations > before); assert.equal(f.speech.hooks, null); f.voice.destroy();
+  f.clock.elapseWithoutTimers(30000); f.voice.tick(); assert.ok(f.speech.cancellations > before); assert.equal(f.speech.hooks, null);
+  assert.equal(f.voice.getSnapshot().playback_error, "timeout"); f.voice.destroy();
 });
 test("quiet time is Shanghai 22 inclusive to 08 exclusive regardless of host timezone", () => {
   for (const [at, quiet] of [["2026-10-16T13:59:59.999Z", false], ["2026-10-16T14:00:00.000Z", true], ["2026-10-16T23:59:59.999Z", true], ["2026-10-17T00:00:00.000Z", false]]) assert.equal(isVoiceQuietHours(Date.parse(at)), quiet, at);
@@ -222,12 +236,29 @@ test("corrupt, oversized and blocked storage honestly fall back to page-only def
   for (const value of ["not-json", "a".repeat(70000), JSON.stringify({ version: 1, enabled: true, disabled_subscription_ids: ["bad"] })]) { const storage = new MemoryStorage(); storage.setItem(voicePreferenceKey(session.user_id), value); const f = fixture({ storage }); assert.equal(f.voice.getSnapshot().enabled, false); f.voice.destroy(); }
   const f = fixture({ storage: { getItem() { throw Error("denied"); }, setItem() { throw Error("denied"); } } }); assert.equal(f.voice.getSnapshot().storage_available, false); assert.equal(f.enable(), true); assert.equal(f.voice.getSnapshot().storage_available, false); f.voice.destroy();
 });
-test("unsupported and missing local voices are disabled and cannot enqueue or enable", () => {
-  for (const state of ["unsupported", "no-local-voice"]) { const speech = new MockSpeech(); speech.state = state; const f = fixture({ speech }); assert.equal(f.enable(), false); assert.equal(f.send(), false); assert.equal(f.voice.getSnapshot().status, state); const html = renderToStaticMarkup(createElement(VoiceControls, { controller: f.voice })); assert.match(html, /disabled/); assert.match(html, /不可用/); f.voice.destroy(); }
+test("an unsupported browser cannot enable or enqueue speech", () => {
+  const speech = new MockSpeech(); speech.state = "unsupported";
+  const f = fixture({ speech });
+  assert.equal(f.enable(), false); assert.equal(f.send(), false);
+  assert.equal(f.voice.getSnapshot().status, "unsupported");
+  const html = renderToStaticMarkup(createElement(VoiceControls, { controller: f.voice }));
+  assert.match(html, /disabled/); assert.match(html, /不可用/); f.voice.destroy();
   assert.equal(createWebSpeechPort().availability(), "unsupported");
 });
-test("local voice loss cancels playback and requires a fresh gesture when voices return", async () => {
-  const f = fixture(); f.enable(); f.send(); await flush(); f.speech.state = "no-local-voice"; f.speech.observer(); assert.equal(f.speech.hooks, null); assert.equal(f.voice.getSnapshot().status, "no-local-voice"); f.speech.state = "available"; f.speech.observer(); assert.equal(f.voice.getSnapshot().armed, false); f.voice.destroy();
+test("a gesture before local voices finish loading is remembered in the same page", () => {
+  const speech = new MockSpeech(); speech.state = "no-local-voice";
+  const f = fixture({ speech });
+  assert.equal(f.enable(), true);
+  assert.equal(f.voice.getSnapshot().status, "no-local-voice");
+  assert.equal(f.voice.announceScript("before", "音色还未载入"), false);
+  speech.state = "available"; speech.observer();
+  assert.equal(f.voice.announceScript("after", "音色载入后的提醒"), true);
+  f.voice.destroy();
+});
+test("local voice loss cancels playback and accepts new alerts when voices return", async () => {
+  const f = fixture(); f.enable(); f.send(); await flush(); f.speech.state = "no-local-voice"; f.speech.observer(); assert.equal(f.speech.hooks, null); assert.equal(f.voice.getSnapshot().status, "no-local-voice");
+  f.speech.state = "available"; f.speech.observer(); assert.equal(f.voice.getSnapshot().armed, true);
+  assert.equal(f.send(2), true); await flush(); assert.equal(f.speech.calls.length, 2); f.voice.destroy();
 });
 test("browser adapter selects only a local voice, reports start separately, and never speaks on construction/unlock", () => {
   let spoken, cancelled = 0; const listeners = new Map();
@@ -237,6 +268,9 @@ test("browser adapter selects only a local voice, reports start separately, and 
   assert.equal(port.isUserGesture({ ...gesture, isTrusted: false }), false); target.navigator.userActivation.isActive = false; assert.equal(port.isUserGesture(gesture), false);
   let started = false; port.speak("真实项目名称，S级。", { start: () => { started = true; }, end() {}, error() {} }); assert.equal(spoken.voice, local); assert.equal(started, false); spoken.onstart(); assert.equal(started, true);
   port.cancel(); assert.equal(cancelled, 1); assert.equal(spoken.onstart, null);
+  let failure;
+  port.speak("测试", { start() {}, end() {}, error(reason) { failure = reason; } });
+  spoken.onerror({ error: "audio-hardware" }); assert.equal(failure, "audio-hardware");
   target.speechSynthesis.getVoices = () => [remote]; assert.equal(port.availability(), "no-local-voice");
   const stop = port.observe(() => {}); assert.equal(listeners.size, 1); stop(); assert.equal(listeners.size, 0);
 });
@@ -244,7 +278,7 @@ test("browser lifecycle cancels pagehide/freeze, reloads personal storage, and d
   const target = new EventTarget(); target.document = new EventTarget(); const f = fixture();
   const cleanup = bindVoiceBrowserLifecycle(f.voice, target); f.enable(); target.dispatchEvent(new Event("pagehide")); assert.equal(f.voice.getSnapshot().armed, false);
   f.voice.setStreamConnected(true, session); f.enable(); target.document.dispatchEvent(new Event("freeze")); assert.equal(f.voice.getSnapshot().armed, false);
-  f.voice.setStreamConnected(true, session); f.enable(); const event = new Event("storage"); event.key = voicePreferenceKey(session.user_id); target.dispatchEvent(event); assert.equal(f.voice.getSnapshot().armed, false); cleanup(); assert.equal(f.voice.getSnapshot().status, "signed-out"); assert.equal(f.clock.timers.size, 0);
+  f.voice.setStreamConnected(true, session); f.enable(); const event = new Event("storage"); event.key = voicePreferenceKey(session.user_id); target.dispatchEvent(event); assert.equal(f.voice.getSnapshot().armed, true); cleanup(); assert.equal(f.voice.getSnapshot().status, "signed-out"); assert.equal(f.clock.timers.size, 0);
 });
 
 test("owner-configurable quiet hours: custom window, same-day window and disabled", () => {
@@ -290,11 +324,11 @@ test("announceScript stays silent without a gesture and rejects empty or unsafe 
   f.voice.destroy();
 });
 
-test("preferEnabledInSession turns the dock on in memory without writing the shared preference", () => {
+test("a page override turns the dock on in memory without writing the shared preference", () => {
   const f = fixture();
   assert.equal(f.voice.getSnapshot().enabled, false);
   assert.equal(f.voice.getSnapshot().status, "off");
-  assert.equal(f.voice.preferEnabledInSession(), true);
+  f.voice.setPageEnabled(true);
   assert.equal(f.voice.getSnapshot().enabled, true);
   assert.equal(f.voice.getSnapshot().armed, false);
   assert.equal(f.voice.getSnapshot().status, "locked");
@@ -314,18 +348,88 @@ test("enableFromGestureInSession arms without writing the shared preference", ()
   f.voice.destroy();
 });
 
-test("revertSessionEnabledPreference restores off only when the session default was never armed", () => {
-  const idle = fixture();
-  idle.voice.preferEnabledInSession();
-  assert.equal(idle.voice.revertSessionEnabledPreference(), true);
-  assert.equal(idle.voice.getSnapshot().enabled, false);
-  assert.equal(idle.storage.getItem(voicePreferenceKey(session.user_id)), null);
-  idle.voice.destroy();
+test("leaving the page restores the shared preference even after page-only activation", () => {
   const armed = fixture();
-  armed.voice.preferEnabledInSession();
   armed.voice.enableFromGestureInSession(gesture);
-  assert.equal(armed.voice.revertSessionEnabledPreference(), false);
-  assert.equal(armed.voice.getSnapshot().enabled, true);
+  armed.voice.setPageEnabled(null);
+  assert.equal(armed.voice.getSnapshot().enabled, false);
+  assert.equal(armed.voice.getSnapshot().armed, false);
   assert.equal(armed.storage.getItem(voicePreferenceKey(session.user_id)), null);
   armed.voice.destroy();
+});
+
+test("a playback error keeps the preference and gesture, and the next new alert can play", () => {
+  const f = fixture();
+  f.enable();
+  assert.equal(f.voice.announceScript("first", "监控首条"), true);
+  f.speech.hooks.error("audio-busy");
+  assert.equal(f.voice.getSnapshot().playback_error, "audio-busy");
+  assert.equal(f.voice.getSnapshot().armed, true);
+  assert.equal(f.voice.getSnapshot().enabled, true);
+  f.voice.setStreamConnected(false, session);
+  f.voice.setStreamConnected(true, session);
+  assert.equal(f.voice.resumeAfterReconnect(session, true), true);
+  assert.equal(f.voice.announceScript("first", "监控首条"), false);
+  assert.equal(f.voice.announceScript("second", "监控第二条"), true);
+  f.speech.end();
+  assert.deepEqual(f.speech.calls, ["监控首条", "监控第二条"]);
+  assert.equal(f.voice.getSnapshot().playback_error, null);
+  f.voice.destroy();
+});
+
+test("a browser permission error keeps the preference but requires a fresh trusted gesture", () => {
+  const f = fixture();
+  f.enable();
+  f.voice.announceScript("first", "语音");
+  f.speech.hooks.error("not-allowed");
+  assert.equal(f.voice.getSnapshot().playback_error, "not-allowed");
+  assert.equal(f.voice.getSnapshot().enabled, true);
+  assert.equal(f.voice.getSnapshot().armed, false);
+  assert.equal(f.voice.resumeAfterReconnect(session, true), false);
+  assert.equal(f.voice.announceScript("blocked", "还不能播"), false);
+  assert.equal(f.enable(), true);
+  assert.equal(f.voice.announceScript("second", "下一条"), true);
+  f.speech.end();
+  assert.equal(f.voice.getSnapshot().playback_error, null);
+  f.voice.destroy();
+});
+
+test("another tab editing quiet hours keeps this tab's activation while a mute stops it", () => {
+  const storage = new MemoryStorage();
+  const current = fixture({ storage });
+  current.enable();
+  const other = fixture({ storage });
+  other.voice.setQuietHours({ enabled: false, start: 21, end: 8 });
+  current.voice.reloadPreferences();
+  assert.equal(current.voice.getSnapshot().armed, true);
+  assert.equal(current.voice.getSnapshot().quiet_hours.start, 21);
+  other.voice.disable();
+  current.voice.reloadPreferences();
+  assert.equal(current.voice.getSnapshot().enabled, false);
+  assert.equal(current.voice.getSnapshot().armed, false);
+  current.voice.destroy();
+  other.voice.destroy();
+});
+
+test("the FLAP page preference overrides the shared setting across storage updates", () => {
+  const storage = new MemoryStorage();
+  const current = fixture({ storage });
+  current.voice.setPageEnabled(true);
+  assert.equal(current.voice.enableFromGestureInSession(gesture), true);
+  current.voice.setQuietHours({ enabled: false, start: 21, end: 8 });
+  assert.equal(JSON.parse(storage.getItem(voicePreferenceKey(session.user_id))).enabled, false);
+  current.voice.reloadPreferences();
+  assert.equal(current.voice.getSnapshot().armed, true);
+  current.voice.setPageEnabled(false);
+  assert.equal(current.voice.getSnapshot().enabled, false);
+  assert.equal(current.voice.getSnapshot().armed, false);
+  const other = fixture({ storage });
+  other.enable();
+  current.voice.reloadPreferences();
+  assert.equal(current.voice.getSnapshot().enabled, false);
+  current.voice.setPageEnabled(null);
+  assert.equal(current.voice.getSnapshot().enabled, true);
+  assert.equal(current.voice.getSnapshot().armed, false);
+  current.voice.destroy();
+  other.voice.destroy();
 });

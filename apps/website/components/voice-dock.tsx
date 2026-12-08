@@ -1,16 +1,20 @@
 'use client';
 /** Site-wide tweet voice (owner decision 2026-10-18, option 2): lives in the root layout so it keeps
  *  speaking while the owner moves between pages with client-side navigation. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import {VoiceContext} from './voice-context';
-import { VoiceControls, type TrackingVoiceController, type VoiceSession } from '@ikun/ui';
+import { VoiceControls, voicePlaybackErrorText, type VoiceSession, type VoiceSnapshot } from '@ikun/ui';
 import {loadTrackingSubscriptions} from '../lib/tracking-subscriptions-cache';
 import {publishTrackingEvent} from '../lib/tracking-events-client';
 import { useTrackingVoice } from './tracking-voice';
 import {PublishedVoiceFeed} from '../lib/published-voice-feed';
 import {bindVoiceOwner} from '../lib/voice-browser-owner';
 import {VoiceTest} from './voice-test';
-import { flapVoicePagePolicy } from '../lib/flap-voice-preference';
+import {
+  browserVoiceStorage, flapVoicePreferenceKey, globalVoiceOptOutKey, globalVoicePreferenceKey,
+  hasGlobalVoiceOptOut, readFlapVoiceChoice, readGlobalVoiceEnabled, shouldDefaultFlapVoiceOn, writeFlapVoiceChoice,
+} from '../lib/flap-voice-preference';
 
 export {useSiteVoice} from './voice-context';
 
@@ -34,6 +38,8 @@ export function VoiceDock({ children }: { children: ReactNode }) {
 }
 
 function Live({ session, onController }: { session: VoiceSession; onController:(controller:ReturnType<typeof useTrackingVoice>['controller'])=>void }) {
+  const flap = usePathname() === '/flap-fourmeme';
+  const userId = session.user_id;
   const voice = useTrackingVoice(session);
   useEffect(()=>{onController(voice.controller);return()=>onController(null);},[voice.controller,onController]);
   const [open, setOpen] = useState(false);
@@ -57,52 +63,91 @@ function Live({ session, onController }: { session: VoiceSession; onController:(
     return()=>{clearInterval(timer);feed.stop();owner.dispose();voice.connected(false);events.close();};
   }, [session.user_id,voice.controller,voice.connected,voice.consumePublished,voice.revoke,voice.verifyIdentity]);
   const controller = voice.controller;
-  const [status, setStatus] = useState('');
+  const [snapshot, setSnapshot] = useState<VoiceSnapshot | null>(null);
   useEffect(() => {
     if (!controller) return;
-    const update = () => { const s = controller.getSnapshot(); setStatus(!s.enabled ? 'off' : s.armed ? 'on' : 'locked'); };
+    const update = () => setSnapshot(controller.getSnapshot());
     update(); return controller.subscribe(update);
   }, [controller]);
-  // Owner 2026-10-19: voice is ON by default and only off when the user turns it off. Browsers only allow audio
-  // after a real click, so the first click anywhere on the site arms it — unless this account turned voice off
-  // (tracked with an explicit opt-out flag, set when 语音 goes on→off and cleared when it goes back on).
-  // Night quiet hours (22–08) are switched off once per account (owner: 常开); they can be re-enabled in the panel.
+
+  const optKey = globalVoiceOptOutKey(userId);
+  const enable = useCallback((event: Event) => {
+    if (!controller) return;
+    if (flap) {
+      if (controller.enableFromGestureInSession(event)) writeFlapVoiceChoice(browserVoiceStorage(), userId, 'on');
+    } else if (controller.enableFromGesture(event)) {
+      try { browserVoiceStorage()?.removeItem(optKey); } catch { /* Keep the in-page choice if storage is unavailable. */ }
+    }
+  }, [controller, flap, optKey, userId]);
+  function disable() {
+    if (!controller) return;
+    if (flap) {
+      writeFlapVoiceChoice(browserVoiceStorage(), userId, 'off');
+      controller.setPageEnabled(false);
+    } else {
+      try { browserVoiceStorage()?.setItem(optKey, '1'); } catch { /* Keep the in-page choice if storage is unavailable. */ }
+      controller.disable();
+    }
+  }
+
   useEffect(() => {
     if (!controller) return;
-    const uid = encodeURIComponent(session.user_id), optKey = 'ikun.voice.optout.' + uid, quietKey = 'ikun.voice.quietoff.' + uid;
-    const get = (k: string) => { try { return window.localStorage.getItem(k); } catch { return null; } };
-    const set = (k: string, v: string | null) => { try { if (v === null) window.localStorage.removeItem(k); else window.localStorage.setItem(k, v); } catch { /* per-browser convenience only */ } };
-    const first = controller.getSnapshot();
-    if (!get(quietKey)) { if (first.quiet_hours.enabled) controller.setQuietHours({ ...first.quiet_hours, enabled: false }); set(quietKey, '1'); }
-    let wasEnabled = controller.getSnapshot().enabled;
-    const unsubscribe = controller.subscribe(() => {
-      const snapshot = controller.getSnapshot();
-      // Page teardown clears the session; it is not a user's mute decision.
-      if (snapshot.status === 'signed-out') return;
-      // A flap-page session default must not set or clear the shared opt-out flag.
-      if (flapVoicePagePolicy().sessionOnlyDefaultOn) { wasEnabled = snapshot.enabled; return; }
-      const now = snapshot.enabled;
-      if (wasEnabled && !now) set(optKey, '1'); else if (!wasEnabled && now) set(optKey, null);
-      wasEnabled = now;
-    });
+    const storage = browserVoiceStorage();
+    const applyPageChoice = () => controller.setPageEnabled(flap ? shouldDefaultFlapVoiceOn({
+      pageChoice: readFlapVoiceChoice(storage, userId),
+      globalOptOut: hasGlobalVoiceOptOut(storage, userId),
+      globalEnabled: readGlobalVoiceEnabled(storage, userId),
+    }) : null);
+    applyPageChoice();
+    // Preserve the site's one-time migration away from default quiet hours.
+    const quietKey = 'ikun.voice.quietoff.' + encodeURIComponent(userId);
+    let quietMigrated = false;
+    try { quietMigrated = storage?.getItem(quietKey) === '1'; } catch { /* In-page settings still work. */ }
+    if (!quietMigrated) {
+      const quiet = controller.getSnapshot().quiet_hours;
+      if (quiet.enabled) controller.setQuietHours({ ...quiet, enabled: false });
+      try { storage?.setItem(quietKey, '1'); } catch { /* In-page settings still work. */ }
+    }
+    const syncPageChoice = (event: StorageEvent) => {
+      if (flap && (event.key === null || event.key === flapVoicePreferenceKey(userId) ||
+          event.key === globalVoicePreferenceKey(userId) || event.key === optKey)) applyPageChoice();
+    };
     const arm = (event: Event) => {
       if ((event.target as Element | null)?.closest?.('.ikun-voice-dock')) return;
       const s = controller.getSnapshot();
-      if (s.armed) return;
-      const pageDefault = flapVoicePagePolicy().sessionOnlyDefaultOn;
-      if (get(optKey) && !pageDefault) return;
-      if (pageDefault) controller.enableFromGestureInSession(event);
-      else controller.enableFromGesture(event);
+      if (s.armed || (flap ? !s.enabled : hasGlobalVoiceOptOut(storage, userId))) return;
+      enable(event);
     };
+    window.addEventListener('storage', syncPageChoice);
     document.addEventListener('click', arm, true);
-    return () => { document.removeEventListener('click', arm, true); unsubscribe(); };
-  }, [controller, session.user_id]);
+    return () => {
+      window.removeEventListener('storage', syncPageChoice);
+      document.removeEventListener('click', arm, true);
+    };
+  }, [controller, enable, flap, optKey, userId]);
+
+  const needsGesture = snapshot?.enabled && snapshot.available === 'available' && !snapshot.armed &&
+    (snapshot.status === 'locked' || snapshot.playback_error === 'not-allowed');
+  const status = !snapshot?.enabled ? 'off' : needsGesture ? 'locked' : snapshot.status === 'disconnected' ? 'disconnected' : 'on';
+  let hint = '';
+  if (snapshot?.enabled) {
+    if (snapshot.status === 'disconnected') hint = '正在重连，连上后继续播报';
+    else if (snapshot.status === 'no-local-voice') hint = '未找到本机语音音色';
+    else if (snapshot.status === 'unsupported') hint = '此浏览器不支持语音播报';
+    else if (snapshot.status === 'quiet-hours') hint = '当前处于静音时段';
+    else if (snapshot.status === 'locked') hint = '浏览器需要在当前页操作一次';
+    if (snapshot.playback_error) {
+      const failure = '播报失败 · ' + voicePlaybackErrorText(snapshot.playback_error);
+      hint = hint ? hint + '。' + failure : failure;
+    }
+  }
   return <>
-    {controller && <div className="ikun-voice-dock" data-state={status}>
-      {open && <div className="ikun-voice-panel"><VoiceTest controller={controller}/><VoiceControls controller={controller} subscriptions={subs} /></div>}
-      <button type="button" className="ikun-voice-fab" aria-expanded={open} title="实时推文语音"
-        onClick={event => { if (status === 'locked') { if (flapVoicePagePolicy().sessionOnlyDefaultOn) controller.enableFromGestureInSession(event.nativeEvent); else controller.enableFromGesture(event.nativeEvent); } else setOpen(o => !o); }}>
-        {status === 'on' ? '🔊' : status === 'locked' ? '🔈' : '🔇'}<span className="ikun-voice-label">{status === 'on' ? ' 语音开' : status === 'locked' ? ' 点我恢复语音' : ' 语音关'}</span>
+    {controller && snapshot && <div className="ikun-voice-dock" data-state={status}>
+      {open && <div className="ikun-voice-panel"><VoiceTest controller={controller}/><VoiceControls controller={controller} subscriptions={subs} onEnable={enable} onDisable={disable}/></div>}
+      {!open && <p className="ikun-voice-notice" role="status" hidden={!hint}>{hint}</p>}
+      <button type="button" className="ikun-voice-fab" aria-expanded={open} aria-label={snapshot.enabled ? '语音开' : '语音关'} title="实时语音"
+        onClick={event => { if (needsGesture) enable(event.nativeEvent); else setOpen(o => !o); }}>
+        {snapshot.enabled ? (status === 'locked' ? '🔈' : '🔊') : '🔇'}<span className="ikun-voice-label">{snapshot.enabled ? ' 语音开' : ' 语音关'}</span>
       </button>
     </div>}
   </>;

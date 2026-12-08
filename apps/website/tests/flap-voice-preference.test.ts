@@ -62,4 +62,6 @@ test("announce is allowed only when voice is enabled, armed, and connected", () 
   assert.equal(flapVoiceCanAnnounce({ enabled: true, armed: true, connected: false, status: "disconnected" }), false);
   assert.equal(flapVoiceCanAnnounce({ enabled: true, armed: true, connected: true, status: "quiet-hours" }), false);
   assert.equal(flapVoiceCanAnnounce({ enabled: true, armed: true, connected: true, status: "ready" }), true);
+  assert.equal(flapVoiceCanAnnounce({ enabled: true, armed: true, connected: true, status: "failed" }), true);
+  assert.equal(flapVoiceCanAnnounce({ enabled: true, armed: false, connected: true, status: "failed" }), false);
 });

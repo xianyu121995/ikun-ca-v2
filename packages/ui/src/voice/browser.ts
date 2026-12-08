@@ -1,5 +1,26 @@
-import type { VoiceSpeechPort } from "./types.js";
+import type { VoicePlaybackError, VoiceSpeechPort } from "./types.js";
 import type { TrackingVoiceController } from "./controller.js";
+
+const playbackErrors: Record<VoicePlaybackError, string> = {
+  "not-allowed": "浏览器拦住了播放，点一下当前页即可重试",
+  "audio-busy": "音频设备正忙",
+  "audio-hardware": "音频输出设备不可用",
+  "voice-unavailable": "所选本机音色不可用",
+  "language-unavailable": "本机缺少播报需要的语言",
+  "synthesis-unavailable": "设备的语音合成服务不可用",
+  "synthesis-failed": "设备的语音合成失败",
+  "network": "语音服务连接失败",
+  "canceled": "浏览器取消了这次播报",
+  "interrupted": "播报被中断",
+  "text-too-long": "浏览器判定播报文字太长",
+  "invalid-argument": "浏览器拒绝了播报参数",
+  "timeout": "浏览器迟迟未完成播报",
+  "unknown": "浏览器未提供失败原因",
+};
+
+export function voicePlaybackErrorText(reason: VoicePlaybackError): string {
+  return playbackErrors[reason] ?? playbackErrors.unknown;
+}
 
 /** Constructing/detecting this port never speaks. Only localService=true voices can be selected. */
 export function createWebSpeechPort(target: (Window & typeof globalThis) | undefined = typeof window === "undefined" ? undefined : window): VoiceSpeechPort {
@@ -20,12 +41,12 @@ export function createWebSpeechPort(target: (Window & typeof globalThis) | undef
       return supported() && event.isTrusted === true && ["click", "keydown", "pointerup", "touchend"].includes(event.type) && target!.navigator.userActivation?.isActive !== false;
     },
     speak(text, hooks) {
-      const voice = localVoice(); if (!voice) { hooks.error(); return; }
+      const voice = localVoice(); if (!voice) { hooks.error("voice-unavailable"); return; }
       cancel(); const utterance = new target!.SpeechSynthesisUtterance(text); owned = utterance;
       utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = 1.1; utterance.pitch = 1; utterance.volume = 1;
       utterance.onstart = () => { if (owned === utterance) hooks.start(); };
       utterance.onend = () => { if (owned === utterance) { owned = undefined; hooks.end(); } };
-      utterance.onerror = () => { if (owned === utterance) { owned = undefined; hooks.error(); } };
+      utterance.onerror = event => { if (owned === utterance) { owned = undefined; hooks.error(event?.error); } };
       try { target!.speechSynthesis.speak(utterance); } catch { cancel(); hooks.error(); }
     },
     cancel,

@@ -76,27 +76,6 @@ export function shouldDefaultFlapVoiceOn(input: {
   return true;
 }
 
-export function userIdFromVoicePreferenceKey(key: string | null | undefined): string | null {
-  if (!key || !key.startsWith(GLOBAL_VOICE_PREFIX)) return null;
-  try {
-    return decodeURIComponent(key.slice(GLOBAL_VOICE_PREFIX.length)) || null;
-  } catch {
-    return null;
-  }
-}
-
-type PageVoicePolicy = { sessionOnlyDefaultOn: boolean };
-
-let policy: PageVoicePolicy = { sessionOnlyDefaultOn: false };
-
-export function setFlapVoicePagePolicy(next: PageVoicePolicy): void {
-  policy = next;
-}
-
-export function flapVoicePagePolicy(): PageVoicePolicy {
-  return policy;
-}
-
 export function browserVoiceStorage(): Storage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
@@ -109,11 +88,13 @@ export function flapVoiceCanAnnounce(snapshot: {
   enabled?: boolean;
   armed?: boolean;
   connected?: boolean;
+  available?: string;
   status?: string;
 } | null | undefined): boolean {
   if (!snapshot) return false;
   if (!snapshot.enabled || !snapshot.armed || !snapshot.connected) return false;
-  const blocked = new Set(["signed-out", "failed", "unsupported", "no-local-voice", "quiet-hours", "off", "locked", "disconnected"]);
+  const blocked = new Set(["signed-out", "unsupported", "no-local-voice", "quiet-hours", "off", "locked", "disconnected"]);
+  if (snapshot.available && snapshot.available !== "available") return false;
   if (snapshot.status && blocked.has(snapshot.status)) return false;
   return true;
 }

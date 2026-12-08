@@ -1,4 +1,4 @@
-import type { VoiceCandidate, VoiceClock, VoiceIdentity, VoiceOptions, VoiceSession, VoiceSnapshot, VoiceStatus } from "./types.js";
+import type { VoiceCandidate, VoiceClock, VoiceIdentity, VoiceOptions, VoicePlaybackError, VoiceSession, VoiceSnapshot, VoiceStatus } from "./types.js";
 import { publishedVoice, candidateFromFrame, DEFAULT_QUIET_HOURS, isSubscriptionId, isVoiceQuietHours, nextVoiceBoundaryMs, validHour, validSession, verifiedMetadata, VOICE_LIMITS, type VoiceQuietHours } from "./validation.js";
 import { loadVoicePreferences, saveVoicePreferences, voicePreferenceKey, type VoicePreferences } from "./preferences.js";
 
@@ -12,11 +12,12 @@ export class TrackingVoiceController {
   private readonly clock: VoiceClock;
   private session: VoiceSession | null = null;
   private preferences: VoicePreferences = { enabled: false, disabled: new Set(), quiet: { ...DEFAULT_QUIET_HOURS } };
+  private pageEnabled: boolean | null = null;
   private storageAvailable = true;
   private armed = false;
   private activatedInSession = false;
   private connected = false;
-  private failed = false;
+  private playbackError: VoicePlaybackError | null = null;
   private disposed = false;
   private generation = 0;
   private notBefore = Infinity;
@@ -36,10 +37,7 @@ export class TrackingVoiceController {
     this.clock = options.clock ?? systemClock;
     this.snapshot = this.makeSnapshot();
     try {
-      this.stopObserving = options.speech.observe?.(() => {
-        if (this.availability() !== "available") { this.armed = false; this.activatedInSession = false; this.dropAll(); }
-        this.tick();
-      });
+      this.stopObserving = options.speech.observe?.(() => this.tick());
     } catch { /* An optional capability observer must not break the existing feed. */ }
   }
   readonly getSnapshot = (): VoiceSnapshot => this.snapshot;
@@ -57,22 +55,22 @@ export class TrackingVoiceController {
     this.elapsedHighWater = Math.max(this.elapsedHighWater, value); return this.elapsedHighWater;
   }
   private availability() { try { return this.options.speech.availability(); } catch { return "unsupported" as const; } }
+  private get enabled(): boolean { return this.pageEnabled ?? this.preferences.enabled; }
   private same(identity: VoiceIdentity): boolean { return !!this.session && identity.user_id === this.session.user_id && identity.epoch === this.session.epoch; }
   private permitted(now: number): boolean {
-    return !this.disposed && !!this.session && this.preferences.enabled && this.armed && this.connected && !this.failed && this.availability() === "available" && !isVoiceQuietHours(now, this.preferences.quiet);
+    return !this.disposed && !!this.session && this.enabled && this.armed && this.connected && this.availability() === "available" && !isVoiceQuietHours(now, this.preferences.quiet);
   }
   private status(): VoiceStatus {
     if (!this.session || this.disposed) return "signed-out";
     const capability = this.availability(); if (capability !== "available") return capability;
-    if (this.failed) return "failed";
-    if (!this.preferences.enabled) return "off";
+    if (!this.enabled) return "off";
     if (!this.connected) return "disconnected";
-    if (!this.armed) return "locked";
+    if (!this.armed) return this.playbackError === "not-allowed" ? "failed" : "locked";
     if (isVoiceQuietHours(this.now(), this.preferences.quiet)) return "quiet-hours";
-    return this.active?.phase ?? "ready";
+    return this.active?.phase ?? (this.playbackError ? "failed" : "ready");
   }
   private makeSnapshot(): VoiceSnapshot {
-    return Object.freeze({ status: this.status(), enabled: this.preferences.enabled, armed: this.armed, connected: this.connected, available: this.availability(), queued: this.queue.length + (this.active ? 1 : 0), disabled_subscription_ids: Object.freeze([...this.preferences.disabled]), storage_available: this.storageAvailable , quiet_hours: Object.freeze({ ...this.preferences.quiet })});
+    return Object.freeze({ status: this.status(), enabled: this.enabled, armed: this.armed, connected: this.connected, available: this.availability(), playback_error: this.playbackError, queued: this.queue.length + (this.active ? 1 : 0), disabled_subscription_ids: Object.freeze([...this.preferences.disabled]), storage_available: this.storageAvailable, quiet_hours: Object.freeze({ ...this.preferences.quiet }) });
   }
   private publish(): void {
     const value = this.makeSnapshot(); if (JSON.stringify(value) === JSON.stringify(this.snapshot)) return;
@@ -92,7 +90,7 @@ export class TrackingVoiceController {
     if (this.disposed) return;
     const next = validSession(session) ? Object.freeze({ user_id: session.user_id, epoch: session.epoch, role: session.role }) : null;
     if (next && this.session && this.same(next) && next.role === this.session.role) return;
-    this.dropAll(); this.session = next; this.armed = false; this.activatedInSession = false; this.connected = false; this.failed = false; this.notBefore = Infinity;
+    this.dropAll(); this.session = next; this.pageEnabled = null; this.armed = false; this.activatedInSession = false; this.connected = false; this.playbackError = null; this.notBefore = Infinity;
     this.events.clear(); this.activities.clear(); this.spoken.clear();
     const loaded = next ? loadVoicePreferences(this.options.storage, next.user_id) : null;
     this.preferences = loaded?.preferences ?? { enabled: false, disabled: new Set(), quiet: { ...DEFAULT_QUIET_HOURS } };
@@ -108,40 +106,41 @@ export class TrackingVoiceController {
   /** Resume only this page's previous trusted activation after a transport reconnect. No persisted preference can unlock it. */
   resumeAfterReconnect(identity: VoiceIdentity, hasBeenActive: boolean): boolean {
     if (this.disposed || !this.same(identity) || hasBeenActive !== true || !this.activatedInSession ||
-        !this.connected || !this.preferences.enabled || this.failed || this.availability() !== "available") return false;
+        !this.connected || !this.enabled) return false;
     this.armed = true; this.tick(); return true;
   }
   /** Call synchronously from a trusted click/keyboard gesture, never from an effect or persisted preference. */
   enableFromGesture(event: Event): boolean {
-    if (this.disposed || !this.session || this.availability() !== "available") { this.publish(); return false; }
-    let gesture = false; try { gesture = this.options.speech.isUserGesture(event); } catch { /* Fail closed. */ }
-    if (!gesture) { this.failed = true; this.armed = false; this.activatedInSession = false; this.dropAll(); this.publish(); return false; }
-    this.dropAll(); this.preferences.enabled = true; this.armed = true; this.activatedInSession = true; this.failed = false; this.notBefore = this.elapsed(); this.persist(); this.tick(); return true;
+    return this.activate(event, false);
   }
-  /** Page-local default: show the dock as locked without writing the shared site preference. */
-  preferEnabledInSession(): boolean {
-    if (this.disposed || !this.session || this.preferences.enabled) return false;
-    this.preferences.enabled = true;
-    this.publish();
-    return true;
+  /** Override the shared switch on one route. The host owns the route's saved preference. */
+  setPageEnabled(enabled: boolean | null): void {
+    if (this.disposed || !this.session || this.pageEnabled === enabled) return;
+    this.pageEnabled = enabled;
+    if (!this.enabled) this.clearActivation();
+    this.tick();
   }
   /** Arm from a trusted gesture without writing the shared site preference. */
   enableFromGestureInSession(event: Event): boolean {
-    if (this.disposed || !this.session || this.availability() !== "available") { this.publish(); return false; }
-    let gesture = false; try { gesture = this.options.speech.isUserGesture(event); } catch { /* Fail closed. */ }
-    if (!gesture) { this.failed = true; this.armed = false; this.activatedInSession = false; this.dropAll(); this.publish(); return false; }
-    this.dropAll(); this.preferences.enabled = true; this.armed = true; this.activatedInSession = true; this.failed = false; this.notBefore = this.elapsed(); this.tick(); return true;
+    return this.activate(event, true);
   }
-  /** Undo a page-local default if the user never armed voice in this session. */
-  revertSessionEnabledPreference(): boolean {
-    if (this.disposed || !this.session || !this.preferences.enabled || this.armed || this.activatedInSession) return false;
-    this.preferences.enabled = false;
-    this.publish();
+  private activate(event: Event, pageOnly: boolean): boolean {
+    if (this.disposed || !this.session || this.availability() === "unsupported") { this.publish(); return false; }
+    let gesture = false; try { gesture = this.options.speech.isUserGesture(event); } catch { /* Fail closed. */ }
+    if (!gesture) return false;
+    this.dropAll();
+    if (pageOnly) this.pageEnabled = true;
+    else { this.preferences.enabled = true; this.persist(); }
+    this.armed = true; this.activatedInSession = true; this.playbackError = null; this.notBefore = this.elapsed();
+    this.tick();
     return true;
+  }
+  private clearActivation(): void {
+    this.armed = false; this.activatedInSession = false; this.playbackError = null; this.dropAll();
   }
   disable(): void {
     if (this.disposed) return;
-    this.preferences.enabled = false; this.armed = false; this.activatedInSession = false; this.failed = false; this.dropAll(); this.persist(); this.publish();
+    this.preferences.enabled = false; this.clearActivation(); this.persist(); this.tick();
   }
   setSubscriptionEnabled(subscriptionId: string, enabled: boolean): boolean {
     if (this.disposed || !this.session || !isSubscriptionId(subscriptionId)) return false;
@@ -153,10 +152,15 @@ export class TrackingVoiceController {
   reloadPreferences(): void {
     if (!this.session || this.disposed) return;
     const loaded = loadVoicePreferences(this.options.storage, this.session.user_id);
-    this.dropAll(); this.armed = false; this.activatedInSession = false; this.preferences = loaded.preferences; this.storageAvailable = loaded.available; this.publish();
+    this.storageAvailable = loaded.available;
+    if (!loaded.available) { this.publish(); return; }
+    this.preferences = loaded.preferences;
+    if (this.enabled) { this.dropAll(); this.notBefore = this.elapsed(); }
+    else this.clearActivation();
+    this.tick();
   }
   suspend(): void {
-    this.armed = false; this.activatedInSession = false; this.connected = false; this.notBefore = this.elapsed(); this.dropAll(); this.publish();
+    this.connected = false; this.notBefore = this.elapsed(); this.clearActivation(); this.publish();
   }
   private remember(candidate: VoiceCandidate, now: number): boolean {
     for (const map of [this.events, this.activities]) for (const [id, until] of map) if (until <= now) map.delete(id);
@@ -206,9 +210,11 @@ export class TrackingVoiceController {
     if (job.phase === "starting") { try { this.options.speech.cancel(); } catch { /* An expired browser queue must not be retried. */ } }
     this.pump(); this.publish();
   }
-  private fail(job: Job): void {
+  private fail(job: Job, reason: VoicePlaybackError = "unknown"): void {
     if (!this.current(job)) return;
-    this.failed = true; this.armed = false; this.activatedInSession = false; this.dropAll(); this.publish();
+    this.playbackError = reason;
+    if (reason === "not-allowed") { this.armed = false; this.activatedInSession = false; }
+    this.dropAll(); this.tick();
   }
   private pump(): void {
     if (this.active || !this.permitted(this.now()) || !this.session) return;
@@ -238,7 +244,7 @@ export class TrackingVoiceController {
   private beginSpeech(job: Job, text: string): void {
     if (!this.current(job)) return;
     this.clock.clearTimeout(job.timer); job.phase = "starting";
-    job.timer = this.clock.setTimeout(() => this.fail(job), VOICE_LIMITS.speechMs);
+    job.timer = this.clock.setTimeout(() => this.fail(job, "timeout"), VOICE_LIMITS.speechMs);
     this.publish();
     try {
       this.options.speech.speak(text, {
@@ -247,7 +253,12 @@ export class TrackingVoiceController {
           if (!this.permitted(this.now()) || job.expires <= this.elapsed()) { this.dropAll(); this.publish(); return; }
           job.phase = "speaking"; this.publish();
         },
-        end: () => this.finish(job), error: () => this.fail(job),
+        end: () => {
+          if (!this.current(job)) return;
+          this.playbackError = null;
+          this.finish(job);
+        },
+        error: reason => this.fail(job, reason),
       });
     } catch { this.fail(job); }
   }
@@ -260,11 +271,15 @@ export class TrackingVoiceController {
     } else {
       const elapsed = this.elapsed();
       this.queue = this.queue.filter(item => item.expires > elapsed);
-      if (this.active && this.active.phase !== "speaking" && this.active.expires <= elapsed) { const job = this.active; this.finish(job); }
+      const job = this.active;
+      if (job && job.expires <= elapsed) {
+        if (job.phase === "starting") { this.fail(job, "timeout"); return; }
+        if (job.phase === "resolving") this.finish(job);
+      }
       this.pump();
     }
     this.clock.clearTimeout(this.timer); this.timer = undefined;
-    if (this.session && this.preferences.enabled && this.armed && this.connected && !this.failed && this.availability() === "available" && Number.isFinite(now)) {
+    if (this.session && this.enabled && this.armed && this.connected && this.availability() === "available" && Number.isFinite(now)) {
       const boundary = nextVoiceBoundaryMs(now, this.preferences.quiet);
       this.timer = this.clock.setTimeout(() => this.tick(), isVoiceQuietHours(now, this.preferences.quiet) ? boundary : Math.min(1000, boundary));
     }

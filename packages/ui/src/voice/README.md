@@ -23,18 +23,18 @@
 
 库会再次核对投影、当前 epoch、连接、开关、静音和 TTL，但不能替代 B1、HTTP envelope 或服务端权限验证。候选只保留六个关联字段，原 payload 及正文不存入队列；metadata 仅为当前一次播放短暂使用，不持久化/日志记录。
 
-5. 用户原生点击“启用本页语音”时控件同步调用 `enableFromGesture(event.nativeEvent)`；不在 effect/自动恢复时调用。新页面或会话需手势启用；同一页面重连可在浏览器 hasBeenActive 为真时调用 resumeAfterReconnect(identity, true)，仍受之前已启用、未关闭及会话有效限制。启用只记录用户操作，`starting` 不代表已发声；收到原生 onstart 才显示浏览器报告播放。浏览器实际许可失败则显示 failed 并停止，不偷偷重试。
+5. 用户在页面操作时同步调用 `enableFromGesture(event.nativeEvent)`。同一页断线会清理正在播报的内容，开关仍保留。连上后，网站通过 `resumeAfterReconnect(identity, navigator.userActivation.hasBeenActive)` 恢复本页已获得的播放许可。新页面可读出先前的开关，浏览器需要操作时，在该页普通点击一次也能启用。收到原生 onstart 才显示浏览器正在播报。
 6. 用 `bindVoiceBrowserLifecycle(controller)` 接 pagehide/freeze、visibility 检查和同用户 storage 变化；其返回清理函数会 destroy。B1 与 EventSource 的生命周期必须由现有 controller 显式转交，库不创建第二套信息流、HTTP 或认证逻辑。bfcache 恢复后重新验证会话与连接并重新手势启用。
 
 ## 固定行为
 
 - 只接受 original/quote、source=wss、is_live_new=true、replay=false。SSE event_id 为 evt_UUIDv4，activity_id 接受 act_UUIDv5（B3 当前产物）及合法 v4。缺字段/未知来源/updated/历史/发现一律丢弃。
 - 只播“项目名称，S/A/B级。”；仅使用 `localService=true` 本机音色，优先中文。本机音色列表为空或 API 不支持时明确不可用；不回退远程音色，不用 Mac 后台任务或第三方语音。
-- 默认全局关闭，逐订阅默认允许。仅存 `ikun.voice.v1.<encoded user_id>`：version、enabled 和最多 1000 个关闭的 subscription_id。即使 enabled 已保存，新页仍 locked；无存储时只在内存生效。其他页修改偏好会清队列并要求本页重新启用。
+- 全站语音偏好保存在 `ikun.voice.v1.<encoded user_id>`。FLAP / Four.meme 的显式开关保存在 `ikun.voice.flap-fourmeme.<encoded user_id>`，优先于全站开关。其他页修改静音时段或逐订阅偏好时，本页保持已经获得的播放许可。当前生效的开关变为关时，立刻停播并清掉待播消息。浏览器存储不可用时，设置只在本页生效。
 - Asia/Shanghai 22:00（含）至 08:00（不含）静音；精确边界定时器和每次入队/开始播放重验，跨 22 点 cancel、abort、清队列。静音/关闭/断流时事件丢弃，08 点、重连或打开开关都不补播。
 - 最多 20 项，含当前解析/播放；候选 received_at 必须为可靠 UTC 时间、不得晚于本机当前时间或早于启用/连接界线，30 秒内才接受/开始。时钟回退不延长已接收事件有效期，时钟偏差保守丢弃。
 - 稳定 event_id 和 activity_id 各最多 1024 个、10 分钟窗口；满时丢弃新项，不驱逐尚未过期的 ID，防止拥塞下重复播放。更早的重放仍由原 received_at、30 秒 TTL、连接界线与 replay 门槛拒绝。去重仅内存；跨页不保留旧活动，依赖上述新事件门槛。
-- metadata 顺序解析，4 秒超时；单次语音 30 秒无完成回调则失败并需重新启用。已提交浏览器但尚未开始的语音超过候选 TTL 会 cancel。所有失败、关闭、会话变化和断流都不影响 feed，也不自动付费重试。一次逐订阅修改会保守清掉当前队列，避免旧 metadata 晚到。
+- metadata 顺序解析，4 秒超时。语音合成错误和超时会显示原因，结束该次播报。下一条新提醒可继续播，成功后清除上一次错误提示。浏览器返回 `not-allowed` 时暂停播报，提示当前页需要操作一次。一次逐订阅修改会清理当前队列，避免旧 metadata 晚到。
 
 接口依据：[Web Speech 本机音色](https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesisVoice/localService)、[cancel](https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesis/cancel)、[用户手势](https://developer.mozilla.org/en-US/docs/Web/API/UserActivation/isActive)。
 

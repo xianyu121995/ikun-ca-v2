@@ -5,7 +5,7 @@ export function bindVoiceOwner(controller:TrackingVoiceController,target:Target=
   let leader=false,lease:AbortController|null=null,disposed=false,ready=Promise.resolve();
   const update=()=>{
     const s=controller.getSnapshot();const eligible=s.enabled&&s.armed&&s.connected&&s.available==='available'&&
-      !['failed','quiet-hours','signed-out'].includes(s.status);
+      !['quiet-hours','signed-out'].includes(s.status);
     if(!eligible){lease?.abort();lease=null;leader=false;return;}
     if(lease||disposed||!target.navigator.locks)return;
     const active=new AbortController();lease=active;

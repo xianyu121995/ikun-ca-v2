@@ -1,18 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from "react";
+import { VOICE_LIMITS } from "@ikun/ui";
 import { useSiteVoice } from "../../components/voice-context";
-import {
-  browserVoiceStorage,
-  flapVoiceCanAnnounce,
-  hasGlobalVoiceOptOut,
-  readFlapVoiceChoice,
-  readGlobalVoiceEnabled,
-  setFlapVoicePagePolicy,
-  shouldDefaultFlapVoiceOn,
-  userIdFromVoicePreferenceKey,
-  writeFlapVoiceChoice,
-} from "../../lib/flap-voice-preference";
+import { flapVoiceCanAnnounce } from "../../lib/flap-voice-preference";
 import { alertSpeechText, createAlertVoiceGate, type FeedLoad, type FlapAlertGroupId, type FourAlertGroupId, type ModeAlert, type ModeWatchFeed, type PlatformFilter } from "../../lib/mode-watch-feed";
 import { ModeWatchBoard } from "./board";
 
@@ -25,15 +16,19 @@ export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
   const [fourAlertGroup, setFourAlertGroup] = useState<FourAlertGroupId>();
   const controller = useSiteVoice();
   const gate = useRef(createAlertVoiceGate());
-  const pending = useRef<ModeAlert[]>([]);
+  const pending = useRef<{ alert: ModeAlert; expires: number }[]>([]);
   const voice = useRef(controller);
   voice.current = controller;
 
   function speak(alerts: ModeAlert[]) {
     const target = voice.current;
-    // Do not call announceScript until voice can actually speak; it would burn the alert id.
-    if (!target || !flapVoiceCanAnnounce(target.getSnapshot())) {
-      pending.current.push(...alerts);
+    const state = target?.getSnapshot();
+    if (!target || !state?.enabled || state.status === "quiet-hours") return;
+    if (!flapVoiceCanAnnounce(state)) {
+      const now = performance.now();
+      const waiting = pending.current.filter(item => item.expires > now);
+      const incoming = alerts.slice(-VOICE_LIMITS.queue).map(alert => ({ alert, expires: now + VOICE_LIMITS.ttlMs }));
+      pending.current = [...waiting, ...incoming].slice(-VOICE_LIMITS.queue);
       return;
     }
     for (const alert of alerts) {
@@ -66,49 +61,16 @@ export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
   useEffect(() => {
     if (!controller) return;
     const flush = () => {
-      if (!flapVoiceCanAnnounce(controller.getSnapshot()) || !pending.current.length) return;
+      const state = controller.getSnapshot();
+      if (!state.enabled || state.status === "quiet-hours") pending.current = [];
+      if (!flapVoiceCanAnnounce(state) || !pending.current.length) return;
       const queued = pending.current;
       pending.current = [];
-      speak(queued);
+      const now = performance.now();
+      speak(queued.filter(item => item.expires > now).map(item => item.alert));
     };
     flush();
     return controller.subscribe(flush);
-  }, [controller]);
-
-  useEffect(() => {
-    if (!controller) return;
-    const storage = browserVoiceStorage();
-    const userId = userIdFromVoicePreferenceKey(controller.preferenceKey());
-    if (!userId) return;
-    const pageChoice = readFlapVoiceChoice(storage, userId);
-    const wantOn = shouldDefaultFlapVoiceOn({
-      pageChoice,
-      globalOptOut: hasGlobalVoiceOptOut(storage, userId),
-      globalEnabled: readGlobalVoiceEnabled(storage, userId),
-    });
-    const sessionOnly = wantOn && readGlobalVoiceEnabled(storage, userId) !== true;
-    let applied = false;
-    if (sessionOnly) {
-      setFlapVoicePagePolicy({ sessionOnlyDefaultOn: true });
-      applied = controller.preferEnabledInSession();
-    } else {
-      setFlapVoicePagePolicy({ sessionOnlyDefaultOn: false });
-    }
-    let wasEnabled = controller.getSnapshot().enabled;
-    let wasArmed = controller.getSnapshot().armed;
-    const unsubscribe = controller.subscribe(() => {
-      const snapshot = controller.getSnapshot();
-      if (snapshot.status === "signed-out") return;
-      if (!wasArmed && snapshot.armed && snapshot.enabled) writeFlapVoiceChoice(storage, userId, "on");
-      if (wasEnabled && !snapshot.enabled) writeFlapVoiceChoice(storage, userId, "off");
-      wasEnabled = snapshot.enabled;
-      wasArmed = snapshot.armed;
-    });
-    return () => {
-      unsubscribe();
-      setFlapVoicePagePolicy({ sessionOnlyDefaultOn: false });
-      if (applied) controller.revertSessionEnabledPreference();
-    };
   }, [controller]);
 
   return <ModeWatchBoard

@@ -19,10 +19,11 @@ export interface VoiceMetadata {
 }
 export type ResolveVoiceMetadata = (candidate: Readonly<VoiceCandidate>, context: Readonly<VoiceSession> & { signal: AbortSignal }) => Promise<unknown>;
 export type VoiceAvailability = "available" | "unsupported" | "no-local-voice";
+export type VoicePlaybackError = SpeechSynthesisErrorCode | "timeout" | "unknown";
 export interface VoiceSpeechPort {
   availability(): VoiceAvailability;
   isUserGesture(event: Event): boolean;
-  speak(text: string, hooks: { start(): void; end(): void; error(): void }): void;
+  speak(text: string, hooks: { start(): void; end(): void; error(reason?: VoicePlaybackError): void }): void;
   cancel(): void;
   observe?(listener: () => void): () => void;
 }
@@ -31,6 +32,7 @@ export interface VoiceClock { now(): number; monotonic?(): number; setTimeout(ca
 export type VoiceStatus = "signed-out" | "unsupported" | "no-local-voice" | "off" | "locked" | "disconnected" | "quiet-hours" | "ready" | "resolving" | "starting" | "speaking" | "failed";
 export interface VoiceSnapshot {
   status: VoiceStatus; enabled: boolean; armed: boolean; connected: boolean; available: VoiceAvailability;
+  playback_error: VoicePlaybackError | null;
   queued: number; disabled_subscription_ids: readonly string[]; storage_available: boolean; quiet_hours: { enabled: boolean; start: number; end: number };
 }
 export interface VoiceOptions { speech: VoiceSpeechPort; resolveMetadata: ResolveVoiceMetadata; storage?: VoiceStorage; clock?: VoiceClock }

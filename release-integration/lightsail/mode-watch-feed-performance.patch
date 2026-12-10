@@ -470,17 +470,35 @@ diff --git a/test_v43_wss.py b/test_v43_wss.py
              if feed['alerts']:
                  try:
                      self.assertFalse(finished.is_set())
+diff --git a/test_v41_runtime.py b/test_v41_runtime.py
+--- a/test_v41_runtime.py
++++ b/test_v41_runtime.py
+@@ -106,8 +106,10 @@
+
+             atomic = mode_watch.atomic_json
+
+-            def write(path, value):
+-                atomic(path, value)
++            def write(path, value, **options):
++                atomic(path, value, **options)
++                if path != feed:
++                    return
+                 status = value['sources'].get('github:' + CORE, {})
+                 if status.get('status') == 'ok' and value['alerts']:
+                     steps.append(status['status'])
 diff --git a/test_v4_discovery.py b/test_v4_discovery.py
 --- a/test_v4_discovery.py
 +++ b/test_v4_discovery.py
-@@ -123,7 +123,9 @@
+@@ -123,9 +123,9 @@
 
              original_write = mode_watch.atomic_json
 
 -            def write(path, value):
-+        def write(path, value, **options):
-+            if path.name != "feed.json":
-+                return
-                 original_write(path, value)
-                 if value['alerts']:
+-                original_write(path, value)
+-                if value['alerts']:
++            def write(path, value, **options):
++                original_write(path, value, **options)
++                if path == feed_path and value['alerts']:
                      written.set()
+
+             args = Namespace(sources=None, once=True, http_only=True, data_dir=root, chain_seconds=5)

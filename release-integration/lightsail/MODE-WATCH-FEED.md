@@ -9,12 +9,13 @@
 
 ## 候选基线
 
-监控按现场 `/opt/mode-watch` 源码制作补丁 [mode-watch-feed-performance.patch](mode-watch-feed-performance.patch)。在自己的隔离目录逐一核对五个既有文件，先执行 `git apply --check --whitespace=error-all`，再应用补丁。网站候选支持原先内嵌历史的快照，先接网站再切监控即可。监控启动后会生成历史文件，期间原快照仍可读。
+监控按现场 `/opt/mode-watch` 源码制作补丁 [mode-watch-feed-performance.patch](mode-watch-feed-performance.patch)。在自己的隔离目录逐一核对下表文件，先执行 `git apply --check --whitespace=error-all`，再应用补丁。网站候选支持原先内嵌历史的快照，先接网站再切监控即可。监控启动后会生成历史文件，期间原快照仍可读。
 
 | 既有监控文件 | SHA-256 |
 | --- | --- |
 | mode_watch.py | `0c0b5efb2ac6d381a355da141d1b923e8bd1b8b0031b10acf6dd14c3c21c5da2` |
 | v2_state.py | `71ecff3e07c4af19a38d74163b50daa00969965ad0cb31f6ef8a69febfbf7ce1` |
+| test_v41_runtime.py | `c99db9fdbc465011b407a24f4b0ac06ff268b8f93ce41e6845ead91f255b114a` |
 | test_v431_runtime.py | `37b2ddf10f20b24748ca1e2218ee32d5991dd4eeec2eb734765054a25bae210b` |
 | test_v43_wss.py | `a104ae50138af7d5bf7b6418721ad800bb4023c881f83097ea537d217087b4ad` |
 | test_v4_discovery.py | `b6250b35e580f2710b660c93c86397f9921f5c65c361a3096b481c32dcbd07ca` |

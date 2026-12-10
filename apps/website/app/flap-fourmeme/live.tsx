@@ -40,13 +40,18 @@ export function ModeWatchLive({ initial }: { initial: FeedLoad }) {
   useEffect(() => {
     if (initial.ok) gate.current.ingest(initial.feed.alerts);
     let stopped = false;
+    let etag: string | null = null;
     const pull = async () => {
       try {
-        const response = await fetch(FEED_PATH, { credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000) });
+        const response = await fetch(FEED_PATH, {
+          credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+          headers: etag ? { "If-None-Match": etag } : undefined,
+        });
         if (stopped || response.status === 401 || response.status === 403) return;
         if (!response.ok) return;
         const envelope = await response.json() as { data?: ModeWatchFeed };
         if (stopped || !envelope.data) return;
+        etag = response.headers.get("etag");
         const next: FeedLoad = { ok: true, feed: envelope.data };
         const fresh = gate.current.ingest(next.feed.alerts);
         setLoad(next);

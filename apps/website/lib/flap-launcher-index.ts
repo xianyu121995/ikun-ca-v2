@@ -183,14 +183,21 @@ export async function enrichModeWatchFeed(feed: ModeWatchFeed, options: EnrichOp
         cursor = result.nextCursor;
       }
     }
+    const profiles = new Map<ModeCard | ModeAlert, LaunchProfile>();
     for (const card of targets) {
       const byAddress = addressesOf(card).map(addr => byLauncher.get(addr)).find((item): item is LauncherIndexItem => Boolean(item)) ?? null;
       const item = byAddress ?? matchName(cardName(card), listed);
       if (!item) continue;
-      card.launch = mergeProfiles(card.launch, profileFromIndex(item));
+      const launch = mergeProfiles(card.launch, profileFromIndex(item));
+      if (launch) profiles.set(card, launch);
     }
+    if (!profiles.size) return feed;
+    const decorate = <T extends ModeCard | ModeAlert>(card: T): T => {
+      const launch = profiles.get(card);
+      return launch ? { ...card, launch } : card;
+    };
+    return { ...feed, modes: feed.modes.map(decorate), alerts: feed.alerts.map(decorate) };
   } catch {
     return feed;
   }
-  return feed;
 }

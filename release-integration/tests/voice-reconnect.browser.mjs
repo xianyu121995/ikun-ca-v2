@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {withSseHeartbeat} from '../../apps/website/lib/sse-heartbeat.ts';
 import {parseModeWatchFeed} from '../../apps/website/lib/mode-watch-feed.ts';
+import {modeWatchResponse} from '../../apps/website/lib/mode-watch-feed-server.ts';
 const require=createRequire(import.meta.url);
 const {build}=require('../../packages/ui/node_modules/esbuild');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -28,7 +29,7 @@ function Probe() {
 createRoot(document.getElementById('root')).render(
   <VoiceDock>
     <Probe/>
-    {path === '/flap-fourmeme' && <ModeWatchLive initial={{ok:true, feed:parseModeWatchFeed({})}}/>}
+    {path === '/flap-fourmeme' && <div className="ff-page"><ModeWatchLive initial={{ok:true, feed:parseModeWatchFeed({})}}/></div>}
   </VoiceDock>
 );`,resolveDir:root+'apps/website',loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},
   plugins:[{name:'fixture-pathname',setup(builder){
@@ -39,10 +40,15 @@ createRoot(document.getElementById('root')).render(
 });
 const streams=new Set();let loggedIn=true,connections=0,feedAvailable=true;const feedItems=[];
 const modeAlerts=[];
+const modeId='fixture-history-mode';
+const modeCard={mode_id:modeId,name:'本地历史证据测试项目',platform:'Four.meme',stage:'open',verification_status:'verified',history_available:true};
+let historyRequests=0, modeRevision=-1, modeFeed;
+const fixtureStyles=['packages/ui/dist/styles.css','apps/website/app/globals.css','apps/website/app/flap-fourmeme/flap-fourmeme.css']
+  .map(path=>readFileSync(root+path,'utf8')).join("\n");
 const uid='usr_00000000-0000-4000-8000-000000000001';
 const emptyNotesSub='sub_d4bf0a2e-00dc-49f8-bbf3-a1231bcb7475',canonicalProject='prj_779afd82-bc46-4293-9735-1b47863fc7a5';
-const server=createServer((req,res)=>{
-  if(req.url==='/app.js'){res.setHeader('content-type','text/javascript');res.end(bundle.outputFiles[0].contents);return;}
+const server=createServer(async (req,res)=>{
+  if(req.url==='/app.js'){res.setHeader('content-type','text/javascript; charset=utf-8');res.end(bundle.outputFiles[0].contents);return;}
   if(req.url==='/api/v1/auth/me'){
     res.writeHead(loggedIn?200:401,{'content-type':'application/json'});
     res.end(JSON.stringify(loggedIn?{data:{user_id:uid,role:'user',must_change_password:false},request_id:'voice_fixture'}:{error:'signed-out'}));return;
@@ -58,9 +64,19 @@ const server=createServer((req,res)=>{
     res.writeHead(feedAvailable?200:503,{'content-type':'application/json','x-ikun-server-time':new Date().toISOString()});
     res.end(JSON.stringify({data:{profile:'published-v1',items:feedItems,next_cursor:null},request_id:'voice_fixture'}));return;
   }
-  if(req.url==='/api/v1/mode-watch/feed'){
+  if(req.url==='/api/v1/mode-watch/feed?mode_id='+modeId){
+    historyRequests++;
     res.setHeader('content-type','application/json');
-    res.end(JSON.stringify({data:parseModeWatchFeed({alerts:modeAlerts}),request_id:'voice_fixture'}));return;
+    res.end(JSON.stringify({data:{mode_id:modeId,evidence_timeline:[{source:'本地来源',description:'按需返回的历史记录'}]}}));return;
+  }
+  if(req.url==='/api/v1/mode-watch/feed'){
+    if(modeRevision!==modeAlerts.length){
+      modeRevision=modeAlerts.length;
+      modeFeed=parseModeWatchFeed({modes:[modeCard],alerts:modeAlerts});
+    }
+    const response=modeWatchResponse(modeFeed,req.headers['if-none-match']);
+    res.writeHead(response.status,Object.fromEntries(response.headers));
+    res.end(await response.text());return;
   }
   if(req.url?.startsWith('/api/')){
     let data={items:[],next_cursor:null};
@@ -68,7 +84,7 @@ const server=createServer((req,res)=>{
     if(req.url==='/api/v1/projects/'+canonicalProject)data={project_id:canonicalProject,revision:2,name:'挖矿挖AI，用GPU',rating:'B'};
     res.setHeader('content-type','application/json');res.end(JSON.stringify({data,request_id:'voice_fixture'}));return;
   }
-  res.setHeader('content-type','text/html');res.end(`<html><head><style>${readFileSync(root+'apps/website/app/globals.css','utf8')}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`);
+  res.setHeader('content-type','text/html; charset=utf-8');res.end(`<html><head><meta charset="utf-8"><style>${fixtureStyles}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
@@ -250,6 +266,23 @@ try{
   await newModeAlert('手动重新打开后的提醒');
   await flap.waitForFunction(()=>window.__voiceAuditions.includes('手动重新打开后的提醒'));
   console.log('PASS FLAP saves on/off across reload, respects autoplay restrictions and does not replay alerts received while muted');
+
+  assert.equal(historyRequests,0);
+  await button.click();
+  const card=flap.locator('.ff-card-wrap').filter({hasText:'本地历史证据测试项目'});
+  await card.locator(':scope > summary').click();
+  assert.equal(historyRequests,0);
+  await card.getByText('历史证据',{exact:true}).click();
+  await card.getByText('按需返回的历史记录',{exact:false}).waitFor();
+  assert.equal(historyRequests,1);
+  if(process.env.VOICE_SCREENSHOT_DIR)await card.screenshot({path:join(process.env.VOICE_SCREENSHOT_DIR,'history-preview.png')});
+  const auditions=await flap.evaluate(()=>window.__voiceAuditions.slice());
+  const unchanged=flap.waitForResponse(response=>response.status()===304&&new URL(response.url()).pathname==='/api/v1/mode-watch/feed');
+  await flap.clock.fastForward(15000);
+  await unchanged;
+  assert.equal(historyRequests,1);
+  assert.deepEqual(await flap.evaluate(()=>window.__voiceAuditions),auditions);
+  console.log('PASS FLAP history loads on demand, and an unchanged snapshot returns 304 without replaying audio');
   await flapContext.close();
   assert.deepEqual(errors,[]);
 }finally{

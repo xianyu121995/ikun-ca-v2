@@ -1,6 +1,7 @@
 import React from "react";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,7 +36,7 @@ import {
   matchesSourceFilter,
   officialSiteHref,
 } from "./mode-watch-feed.ts";
-import { readModeWatchFeed } from "./mode-watch-feed-server.ts";
+import { modeWatchResponse, readModeWatchFeed, readModeWatchHistory } from "./mode-watch-feed-server.ts";
 
 const FEED = {
   version: 1,
@@ -137,6 +138,61 @@ test("readModeWatchFeed reports unconfigured, missing, and invalid feeds", () =>
   const invalid = join(dir, "bad.json");
   writeFileSync(invalid, "{not json");
   assert.deepEqual(readModeWatchFeed(invalid), { ok: false, reason: "invalid" });
+});
+
+test("the same snapshot is parsed once and an atomic replacement is read immediately", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mode-watch-cache-"));
+  const path = join(dir, "feed.json");
+  const next = join(dir, "feed.tmp");
+  writeFileSync(path, JSON.stringify(FEED));
+  const original = readModeWatchFeed(path);
+  assert.equal(original.ok, true);
+  assert.strictEqual(readModeWatchFeed(path), original);
+
+  writeFileSync(next, JSON.stringify({ ...FEED, version: 2 }));
+  renameSync(next, path);
+  const replaced = readModeWatchFeed(path);
+  assert.ok(replaced.ok);
+  assert.equal(replaced.feed.version, 2);
+  assert.notStrictEqual(replaced, original);
+
+  writeFileSync(next, "{broken");
+  renameSync(next, path);
+  assert.deepEqual(readModeWatchFeed(path), { ok: false, reason: "invalid" });
+});
+
+test("an unchanged response returns 304 without hiding a new alert", async () => {
+  const first = parseModeWatchFeed(FEED)!;
+  const response = modeWatchResponse(first, null);
+  const tag = response.headers.get("etag");
+  assert.ok(tag);
+  assert.equal(modeWatchResponse(first, tag).status, 304);
+  assert.equal(modeWatchResponse(first, '"previous", W/' + tag).status, 304);
+  assert.equal(await modeWatchResponse(first, tag).text(), "");
+  const added = parseModeWatchFeed({ ...FEED, alerts: [...FEED.alerts, { id: "new-alert" }] })!;
+  const changed = modeWatchResponse(added, tag);
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get("etag"), tag);
+  assert.equal((await changed.json()).data.alerts.at(-1).id, "new-alert");
+});
+
+test("history is only read for a mode in the snapshot and supports old inline evidence", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mode-watch-history-"));
+  const path = join(dir, "feed.json");
+  const evidence = { observed_at: "2026-11-28T08:00:00.000Z", description: "历史记录" };
+  writeFileSync(path, JSON.stringify({ modes: [{ mode_id: "legacy", evidence_timeline: [evidence] }] }));
+  assert.equal((await readModeWatchHistory(path, "legacy"))?.evidence_timeline[0]?.description, "历史记录");
+
+  const sidecars = join(dir, "feed.json.history");
+  mkdirSync(sidecars);
+  const historyPath = join(sidecars, createHash("sha256").update("mode-a").digest("hex") + ".json");
+  writeFileSync(path, JSON.stringify({ modes: [{ mode_id: "mode-a", history_available: true }] }));
+  assert.equal(await readModeWatchHistory(path, "mode-a"), null);
+  writeFileSync(historyPath, JSON.stringify({ mode_id: "other", evidence_timeline: [evidence] }));
+  assert.equal(await readModeWatchHistory(path, "mode-a"), null);
+  writeFileSync(historyPath, JSON.stringify({ mode_id: "mode-a", evidence_timeline: [evidence] }));
+  assert.equal((await readModeWatchHistory(path, "mode-a"))?.evidence_timeline[0]?.description, "历史记录");
+  assert.equal(await readModeWatchHistory(path, "../mode-a"), null);
 });
 
 test("board renders exact page name, source states, brief reminders, and hides empty 待核实 fields", () => {
@@ -753,6 +809,7 @@ test("index enrichment fills a flap card from the official launcher endpoint and
   const parsed = snowballFeed({ source_time: null, first_seen_at: "2026-11-29T14:20:41.000Z" });
   assert.ok(parsed);
   const enriched = await enrichModeWatchFeed(parsed, { fetch: fetchImpl, cache: new Map(), now: () => 1_000 });
+  assert.equal(parsed.modes[0]?.launch, null);
   assert.equal(enriched.modes[0]?.launch?.title_en, "Super Snowball");
   assert.equal(enriched.modes[0]?.launch?.factory, FACTORY);
   assert.equal(enriched.modes[0]?.launch?.predicted_token, null);

@@ -1,0 +1,459 @@
+diff --git a/mode_watch.py b/mode_watch.py
+--- a/mode_watch.py
++++ b/mode_watch.py
+@@ -55,19 +55,20 @@
+     return sorted(label for label, pattern in RULES.items() if pattern.search(text))
+
+
+-def atomic_json(path, value):
++def atomic_json(path, value, *, durable=True):
+     path.parent.mkdir(parents=True, exist_ok=True)
+     temporary = None
+     try:
+         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+                                          prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
+             temporary = Path(stream.name)
+-            json.dump(value, stream, ensure_ascii=False, indent=2)
++            stream.write(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+             stream.write("\n")
+             stream.flush()
+-            os.fsync(stream.fileno())
++            os.chmod(temporary, 0o644)
++            if durable:
++                os.fsync(stream.fileno())
+         os.replace(temporary, path)
+-        os.chmod(path, 0o644)
+     finally:
+         if temporary is not None:
+             temporary.unlink(missing_ok=True)
+@@ -355,6 +356,7 @@
+
+
+ def run(args, state_path, feed_path):
++    from feed_snapshot import FeedSnapshot
+     from realtime import Realtime, measure_rpc, rpc_usage
+     from four_v2 import (CORE_UPDATED, FOUR_REGISTRY, FOUR_CORE_TOKEN_CREATED, apply_four_registry_delta,
+                          confirmed_registry_cursor, indexed_address, merge_four_registry_progress)
+@@ -371,6 +373,7 @@
+         sources = {name: item for name, item in sources.items() if name in selected}
+     stamp = now()
+     store = Store(state_path, stamp, args.data_dir / "state.json", classify_rules)
++    published_feed = FeedSnapshot(store, feed_path, lambda path, value: atomic_json(path, value, durable=False))
+     analyzer = AnalysisWorker()
+     analyzer.start()
+     settings = public_settings()
+@@ -420,16 +423,25 @@
+         discoveries.put((name, snapshot, precise_now(), job))
+         wake.set()
+
+-    def write_feed():
+-        timestamp = precise_now()
+-        feed = store.feed(timestamp)
+-        feed["rpc_usage"] = rpc_usage()
+-        feed["chain_transport"] = {
++    def telemetry():
++        return {"rpc_usage": rpc_usage(), "chain_transport": {
+             str(chain): {"mode": "wss" if poll_policy.watermark(chain) is not None else
+                                  "catchup" if chain in poll_policy.connected else "http_fallback",
+                          "covered_height": poll_policy.saved.get(chain), "wss_head": poll_policy.live_head(chain)}
+             for chain in poll_policy.by_chain
+-        }
++        }}
++
++    def write_telemetry():
++        try:
++            atomic_json(feed_path.with_name(feed_path.name + ".status"),
++                        {"updated_at": precise_now(), **telemetry()}, durable=False)
++        except OSError as error:
++            print("写监控状态失败 " + type(error).__name__, file=sys.stderr, flush=True)
++
++    def write_feed():
++        timestamp = precise_now()
++        feed = published_feed.build(timestamp)
++        feed.update(telemetry())
+         first_write = delivery and "feed_published_at" not in delivery
+         if delivery:
+             delivery.setdefault("feed_write_started_at", timestamp)
+@@ -818,7 +830,8 @@
+                             due[item] = time.monotonic() + (0 if urgent and source_success else interval)
+                 if not args.once and tick >= next_usage:
+                     next_usage = tick + 15
+-                    dirty = True
++                    write_telemetry()
++                    dirty |= published_feed.history_due()
+                 if apply_results(store, analyzer.drain(), precise_now()):
+                     dirty = True
+                 if dirty:
+diff --git a/v2_state.py b/v2_state.py
+--- a/v2_state.py
++++ b/v2_state.py
+@@ -1736,24 +1736,30 @@
+             return None
+         return data if isinstance(data, dict) else None
+
+-    def feed(self, timestamp):
+-
++    def feed_envelope(self, timestamp, alerts, cards):
+         sources = {}
+         for row in self.db.execute("SELECT name,payload FROM sources ORDER BY name"):
+             sources[row["name"]] = {key: value for key, value in json.loads(row["payload"]).items()
+                                     if key not in {"cursor", "unclassified"}}
+-        redirects = dict(self.db.execute("SELECT id,mode_id FROM mode_redirects"))
++        waiting = self.db.execute("SELECT count(*) FROM retry WHERE done=0").fetchone()[0]
++        return {"version": 1, "engine_version": 4, "engine_release": "4.3.1", "started_at": self.started_at,
++                "updated_at": timestamp, "sources": sources, "pending_resolution": waiting,
++                "alerts": alerts, "modes": cards}
++
++    def feed_alerts(self, redirects):
+         mode_ids = dict(self.db.execute("SELECT alert_id,mode_id FROM decisions WHERE alert_id IS NOT NULL"))
+         proof_history = {}
+         for row in self.db.execute("SELECT alert_id,data FROM proofs ORDER BY rowid"):
+             proof_history.setdefault(row["alert_id"], []).append(json.loads(row["data"]))
+-        alerts = []
++        query = "SELECT id,data FROM alerts ORDER BY observed DESC,rowid DESC"
++        return [self.feed_alert(row, proof_history.get(row["id"], []), mode_ids, redirects)
++                for row in self.db.execute(query).fetchall()]
++
++    def feed(self, timestamp):
++        redirects = dict(self.db.execute("SELECT id,mode_id FROM mode_redirects"))
++        alerts = self.feed_alerts(redirects)
+         per_mode = {}
+-        query = "SELECT id,data FROM alerts ORDER BY observed DESC,rowid DESC"
+-        for row in self.db.execute(query).fetchall():
+-            event = self.feed_alert(row, proof_history.get(row["id"], []), mode_ids, redirects)
+-            if len(alerts) < 200:
+-                alerts.append(event)
++        for event in alerts:
+             if event.get("mode_id"):
+                 per_mode.setdefault(event["mode_id"], []).append(event)
+         all_timeline = {}
+@@ -1764,10 +1770,7 @@
+             card = self.feed_mode(row, all_timeline.get(row["id"], []), per_mode.get(row["id"], []), redirects)
+             if card is not None:
+                 cards.append(card)
+-        waiting = self.db.execute("SELECT count(*) FROM retry WHERE done=0").fetchone()[0]
+-        return {"version": 1, "engine_version": 4, "engine_release": "4.3.1", "started_at": self.started_at,
+-                "updated_at": timestamp, "sources": sources, "pending_resolution": waiting,
+-                "alerts": alerts, "modes": cards}
++        return self.feed_envelope(timestamp, alerts[:200], cards)
+
+     def migrate(self, old, timestamp):
+         legacy = json.loads(old.read_text(encoding="utf-8"))
+diff --git a/feed_snapshot.py b/feed_snapshot.py
+new file mode 100644
+--- /dev/null
++++ b/feed_snapshot.py
+@@ -0,0 +1,141 @@
++"""Build the live board from changed cards. Store detailed history next to the feed."""
++
++import hashlib
++import json
++import logging
++from time import monotonic
++
++
++HISTORY_FIELDS = ("evidence_timeline", "research_links", "pending_questions")
++
++# All tables used by Store.feed_mode or Store.feed_alert. Temporary triggers
++# share the writer's transaction, so a rolled-back observation cannot dirty
++# a committed snapshot. No database schema change survives the process.
++MODE_TABLES = {
++    "modes": ("id", ("id", "platform", "name", "type", "first_seen", "last_seen")),
++    "mode_evidence": ("mode_id", ("mode_id", "seq", "proof")),
++    "current_stages": ("mode_id", ("mode_id", "scope", "stage", "proof")),
++    "rule_state": ("mode_id", ("mode_id", "field", "value")),
++    "ai_analyses": ("mode_id", ("mode_id", "alert_id", "status", "payload", "reason", "updated_at")),
++}
++ALERT_TABLES = {
++    "alerts": ("id", "data", "observed"),
++    "proofs": ("alert_id", "data"),
++    "decisions": ("mode_id", "alert_id"),
++    "ai_analyses": MODE_TABLES["ai_analyses"][1],
++}
++
++
++def register_invalidation(db):
++    db.execute("CREATE TEMP TABLE IF NOT EXISTS watch_feed_pending "
++               "(kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(kind, key)) WITHOUT ROWID")
++    tables = set(MODE_TABLES) | set(ALERT_TABLES) | {"mode_redirects"}
++    for table in sorted(tables):
++        mode = MODE_TABLES.get(table)
++        columns = set(mode[1] if mode else ()) | set(ALERT_TABLES.get(table, ()))
++        if table == "mode_redirects":
++            columns.update(("id", "mode_id"))
++        for operation, versions in (("INSERT", ("NEW",)), ("DELETE", ("OLD",)),
++                                    ("UPDATE", ("OLD", "NEW"))):
++            where = (" WHEN " + " OR ".join(f"OLD.{col} IS NOT NEW.{col}" for col in sorted(columns))
++                     if operation == "UPDATE" else "")
++            actions = []
++            if mode:
++                for item in versions:
++                    key = f"{item}.{mode[0]}"
++                    actions.append(f"INSERT OR IGNORE INTO watch_feed_pending SELECT 'mode', {key} "
++                                   f"WHERE {key} IS NOT NULL;")
++            if table in ALERT_TABLES or table == "mode_redirects":
++                kind = "all" if table == "mode_redirects" else "alerts"
++                actions.append(f"INSERT OR IGNORE INTO watch_feed_pending VALUES ('{kind}', '');")
++            name = f"watch_feed_{table}_{operation.lower()}"
++            db.execute(f"CREATE TEMP TRIGGER IF NOT EXISTS {name} AFTER {operation} ON main.{table}"
++                       f"{where} BEGIN {' '.join(actions)} END")
++
++
++class FeedSnapshot:
++    def __init__(self, store, feed_path, write_history):
++        self.store = store
++        self.db = store.db
++        self.directory = feed_path.with_name(feed_path.name + ".history")
++        self.write_history = write_history
++        self.redirects = {}
++        self.alerts = []
++        self.by_mode = {}
++        self.cards = None
++        self.details = {}
++        self.history_retry = {}
++        self.order = []
++        register_invalidation(self.db)
++
++    def history_path(self, mode_id):
++        key = hashlib.sha256(mode_id.encode("utf-8")).hexdigest()
++        return self.directory / (key + ".json")
++
++    def history_due(self):
++        now = monotonic()
++        return any(due <= now for due in self.history_retry.values())
++
++    def project(self, mode, alerts, redirects):
++        key = mode["id"]
++        timeline = [json.loads(row["proof"]) for row in self.db.execute(
++            "SELECT proof FROM mode_evidence WHERE mode_id=? ORDER BY seq", (key,),
++        )]
++        card = self.store.feed_mode(mode, timeline, alerts, redirects)
++        if card is None:
++            self.details.pop(key, None)
++            self.history_retry.pop(key, None)
++            return None
++
++        history = {"mode_id": key, **{name: card.pop(name) for name in HISTORY_FIELDS}}
++        version = hashlib.sha256(json.dumps(history, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).digest()
++        now = monotonic()
++        if self.details.get(key) != version and self.history_retry.get(key, 0) <= now:
++            try:
++                self.write_history(self.history_path(key), history)
++            except OSError as error:
++                self.history_retry[key] = now + 30
++                logging.getLogger(__name__).warning("历史证据暂未发布，%s", type(error).__name__)
++            else:
++                self.details[key] = version
++                self.history_retry.pop(key, None)
++        card["history_available"] = self.details.get(key) == version
++        return card
++
++    def build(self, timestamp):
++        if self.db.in_transaction:
++            raise RuntimeError("a feed snapshot needs committed data")
++        changes = {(row["kind"], row["key"]) for row in self.db.execute("SELECT * FROM temp.watch_feed_pending")}
++        rebuild = self.cards is None or ("all", "") in changes
++        touched = {key for kind, key in changes if kind == "mode"}
++        now = monotonic()
++        touched.update(key for key, due in self.history_retry.items() if due <= now)
++        redirects = self.redirects
++        alerts = self.alerts
++        by_mode = self.by_mode
++        if rebuild or ("alerts", "") in changes:
++            redirects = dict(self.db.execute("SELECT id,mode_id FROM mode_redirects"))
++            alerts = self.store.feed_alerts(redirects)
++            by_mode = {}
++            for alert in alerts:
++                if alert.get("mode_id"):
++                    by_mode.setdefault(alert["mode_id"], []).append(alert)
++            touched.update(key for key in self.by_mode.keys() | by_mode.keys()
++                           if self.by_mode.get(key) != by_mode.get(key))
++        if rebuild or touched:
++            modes = self.db.execute("SELECT * FROM modes ORDER BY first_seen DESC,rowid DESC").fetchall()
++            cached = self.cards or {}
++            cards = {}
++            for mode in modes:
++                key = mode["id"]
++                cards[key] = (self.project(mode, by_mode.get(key, ()), redirects)
++                              if rebuild or key in touched or key not in cached else cached[key])
++            self.cards = cards
++            self.order = [card for card in cards.values() if card is not None]
++            self.details = {key: digest for key, digest in self.details.items() if key in cards}
++            self.history_retry = {key: due for key, due in self.history_retry.items() if key in cards}
++        self.alerts, self.by_mode, self.redirects = alerts, by_mode, redirects
++        if changes:
++            with self.db:
++                self.db.execute("DELETE FROM temp.watch_feed_pending")
++        return self.store.feed_envelope(timestamp, alerts[:200], self.order)
+diff --git a/test_feed_snapshot.py b/test_feed_snapshot.py
+new file mode 100644
+--- /dev/null
++++ b/test_feed_snapshot.py
+@@ -0,0 +1,114 @@
++import json
++import tempfile
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++from feed_snapshot import FeedSnapshot
++from v2_state import Store
++
++
++STAMP = "2026-12-10T08:00:00+00:00"
++
++
++class FeedSnapshotTests(unittest.TestCase):
++    def setUp(self):
++        self.scratch = tempfile.TemporaryDirectory()
++        self.addCleanup(self.scratch.cleanup)
++        self.root = Path(self.scratch.name)
++        self.store = Store(self.root / "state.sqlite3", STAMP)
++        self.addCleanup(self.store.close)
++        self.snapshot = FeedSnapshot(self.store, self.root / "feed.json", self.write)
++        self.add_mode("mode-a", "Alpha")
++        self.add_mode("mode-b", "Beta")
++
++    @staticmethod
++    def write(path, data):
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(json.dumps(data), encoding="utf-8")
++
++    def add_mode(self, key, name):
++        with self.store.db:
++            self.store.db.execute("INSERT INTO modes VALUES (?,?,?,?,?,?)", (key, "Flap", name, "mode", STAMP, STAMP))
++            self.add_evidence(key, name)
++
++    def add_evidence(self, key, name):
++        details = {"name": name, "source": "fixture", "url": "https://example.invalid",
++                   "observed_at": STAMP, "description": name, "stage": "open", "verification_status": "verified"}
++        self.store.db.execute(
++            "INSERT INTO mode_evidence (mode_id,origin,fingerprint,proof,observation,quiet) VALUES(?,?,?,?,?,0)",
++            (key, "fixture", name, json.dumps(details), "{}"),
++        )
++
++    def test_summary_is_legacy_feed_without_detailed_history(self):
++        before = self.store.feed(STAMP)
++        actual = self.snapshot.build(STAMP)
++        self.assertEqual(actual["alerts"], before["alerts"])
++        self.assertEqual([card["mode_id"] for card in actual["modes"]], [card["mode_id"] for card in before["modes"]])
++        for old, new in zip(before["modes"], actual["modes"]):
++            self.assertTrue(new["history_available"])
++            for name in ("evidence_timeline", "research_links", "pending_questions"):
++                self.assertNotIn(name, new)
++            history = json.loads(self.snapshot.history_path(old["mode_id"]).read_text())
++            self.assertEqual(history["evidence_timeline"], old["evidence_timeline"])
++            self.assertEqual(history["mode_id"], old["mode_id"])
++            self.assertEqual(new["stage"], old["stage"])
++
++    def test_only_modes_that_changed_are_projected_again(self):
++        self.snapshot.build(STAMP)
++        with patch.object(self.store, "feed_mode", wraps=self.store.feed_mode) as project:
++            self.store.update_source("fixture", enabled=True)
++            self.snapshot.build(STAMP)
++            project.assert_not_called()
++            with self.store.db:
++                self.add_evidence("mode-a", "Evidence added")
++            self.snapshot.build(STAMP)
++            self.assertEqual([call.args[0]["id"] for call in project.call_args_list], ["mode-a"])
++        details = json.loads(self.snapshot.history_path("mode-a").read_text())
++        self.assertIn("Evidence added", [item["description"] for item in details["evidence_timeline"]])
++
++    def test_updates_and_removals_remain_visible(self):
++        self.snapshot.build(STAMP)
++        with self.store.db:
++            event = {"id": "recent", "mode_id": "mode-a", "name": "Alpha", "change": "new_mode", "stage": "open"}
++            self.store.db.execute("INSERT INTO alerts VALUES (?,?,?)", ("recent", json.dumps(event), STAMP))
++        self.assertEqual(self.snapshot.build(STAMP)["alerts"], self.store.feed(STAMP)["alerts"])
++        with self.store.db:
++            self.store.db.execute("INSERT INTO mode_redirects VALUES ('mode-b','mode-a')")
++            self.store.db.execute("DELETE FROM modes WHERE id='mode-b'")
++        cards = self.snapshot.build(STAMP)["modes"]
++        self.assertEqual([item["mode_id"] for item in cards], ["mode-a"])
++        self.assertEqual(cards[0]["merged_mode_ids"], ["mode-b"])
++
++    def test_rolled_back_proof_is_never_published(self):
++        self.snapshot.build(STAMP)
++        with self.assertRaises(ValueError), self.store.db:
++            self.add_evidence("mode-a", "Rolled back")
++            raise ValueError("test rollback")
++        with patch.object(self.store, "feed_mode", wraps=self.store.feed_mode) as project:
++            self.snapshot.build(STAMP)
++            project.assert_not_called()
++        details = json.loads(self.snapshot.history_path("mode-a").read_text())
++        self.assertNotIn("Rolled back", [item["description"] for item in details["evidence_timeline"]])
++
++    def test_history_write_error_does_not_drop_alerts_and_is_retried(self):
++        with self.store.db:
++            event = {"id": "recent", "mode_id": "mode-a", "name": "Alpha", "change": "new_mode", "stage": "open"}
++            self.store.db.execute("INSERT INTO alerts VALUES (?,?,?)", ("recent", json.dumps(event), STAMP))
++        with patch("feed_snapshot.monotonic", return_value=10), \
++             patch.object(self.snapshot, "write_history", side_effect=OSError("fixture")) as writer, \
++             self.assertLogs("feed_snapshot", "WARNING"):
++            first = self.snapshot.build(STAMP)
++            self.assertEqual(writer.call_count, 2)
++            self.snapshot.build(STAMP)
++            self.assertEqual(writer.call_count, 2)
++        self.assertEqual(first["alerts"][0]["id"], "recent")
++        self.assertFalse(any(card["history_available"] for card in first["modes"]))
++        with patch("feed_snapshot.monotonic", return_value=41):
++            self.assertTrue(self.snapshot.history_due())
++            recovered = self.snapshot.build(STAMP)
++        self.assertTrue(all(card["history_available"] for card in recovered["modes"]))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/test_v431_runtime.py b/test_v431_runtime.py
+--- a/test_v431_runtime.py
++++ b/test_v431_runtime.py
+@@ -44,7 +44,9 @@
+             release.wait(3)
+             raise OSError("fixture Schema RPC unavailable")
+
+-        def write(path, feed):
++        def write(path, feed, **options):
++            if path.name != "feed.json":
++                return
+             if not feed["alerts"]:
+                 return
+             alert = feed["alerts"][0]
+diff --git a/test_v43_wss.py b/test_v43_wss.py
+--- a/test_v43_wss.py
++++ b/test_v43_wss.py
+@@ -151,7 +151,9 @@
+                 return Snapshot(cursor={'height': 102})
+             return Snapshot([evidence], {'height': 109 if phase == 'down' else 112})
+
+-        def write(path, feed):
++        def write(path, feed, **options):
++            if path.name != "feed.json":
++                return
+             nonlocal phase
+             mode = feed['chain_transport']['56']['mode']
+             if phase == 'start' and mode == 'wss':
+@@ -222,7 +224,9 @@
+             finished.set()
+             return Snapshot([lead])
+
+-        def write(path, feed):
++        def write(path, feed, **options):
++            if path.name != "feed.json":
++                return
+             if feed['alerts']:
+                 try:
+                     self.assertFalse(finished.is_set())
+diff --git a/test_v4_discovery.py b/test_v4_discovery.py
+--- a/test_v4_discovery.py
++++ b/test_v4_discovery.py
+@@ -123,7 +123,9 @@
+
+             original_write = mode_watch.atomic_json
+
+-            def write(path, value):
++        def write(path, value, **options):
++            if path.name != "feed.json":
++                return
+                 original_write(path, value)
+                 if value['alerts']:
+                     written.set()

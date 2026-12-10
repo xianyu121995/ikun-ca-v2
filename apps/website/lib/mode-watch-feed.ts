@@ -92,6 +92,7 @@ export interface ModeCard {
   research_links: string[];
   pending_questions: string[];
   evidence_timeline: Array<{ observed_at: string | null; source: string | null; url: string | null; description: string | null; reverted?: boolean }>;
+  history_available?: boolean;
   last_updated_at: string | null;
   first_seen_at: string | null;
   first_source: string | null;
@@ -356,12 +357,25 @@ function parseEvidence(value: unknown) {
   };
 }
 
+export type ModeWatchHistory = Pick<ModeCard, "mode_id" | "evidence_timeline" | "research_links" | "pending_questions">;
+
+export function parseModeWatchHistory(value: unknown, modeId: string): ModeWatchHistory | null {
+  const row = asRecord(value);
+  if (!row || row.mode_id !== modeId || !Array.isArray(row.evidence_timeline)) return null;
+  return {
+    mode_id: modeId,
+    evidence_timeline: row.evidence_timeline.map(parseEvidence).filter((item): item is NonNullable<typeof item> => item !== null),
+    research_links: asStringList(row.research_links),
+    pending_questions: asStringList(row.pending_questions),
+  };
+}
+
 const MODE_KNOWN = new Set([
   "mode_id", "merged_mode_ids", "platform", "name", "summary", "change_summary", "stage", "stage_label",
   "priority", "verification_status", "participation_method", "participation_requirements", "participation_cost",
   "participation_limit", "open_at", "close_at", "distribution_rules", "claim_rules", "unlock_rules", "sell_rules",
   "refund_rules", "chain_id", "contract_addresses", "abi_source", "participation_url", "official_url",
-  "research_links", "pending_questions", "evidence_timeline", "last_updated_at", "first_seen_at", "first_source",
+  "research_links", "pending_questions", "evidence_timeline", "history_available", "last_updated_at", "first_seen_at", "first_source",
   "first_evidence", "source_time", "brief", "ai_analysis", "launch",
 ]);
 
@@ -400,6 +414,7 @@ function parseMode(value: unknown): ModeCard | null {
     research_links: asStringList(row.research_links),
     pending_questions: asStringList(row.pending_questions),
     evidence_timeline: Array.isArray(row.evidence_timeline) ? row.evidence_timeline.map(parseEvidence).filter((item): item is NonNullable<typeof item> => item !== null) : [],
+    ...(row.history_available === true ? { history_available: true } : {}),
     last_updated_at: asString(row.last_updated_at),
     first_seen_at: asString(row.first_seen_at),
     first_source: asString(row.first_source),

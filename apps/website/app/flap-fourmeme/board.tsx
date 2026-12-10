@@ -36,6 +36,7 @@ import {
   type PlatformFilter,
 } from "../../lib/mode-watch-feed";
 import { LaunchSections } from "./launch-card";
+import { ModeHistory } from "./mode-history";
 
 function presentText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
@@ -236,6 +237,7 @@ function ModePanel({ mode }: { mode: ModeCard }) {
     </summary>
     <Panel className="ff-card" title={launched ? undefined : presentText(mode.name) || "未命名玩法"} description={launched ? undefined : officialIntro(mode) || undefined}>
       <CoreDetails mode={mode} />
+      {(mode.history_available || mode.evidence_timeline.length > 0) && <ModeHistory modeId={mode.mode_id} />}
     </Panel>
   </details>;
 }

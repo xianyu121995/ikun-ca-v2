@@ -141,9 +141,10 @@ diff --git a/v2_state.py b/v2_state.py
          legacy = json.loads(old.read_text(encoding="utf-8"))
 diff --git a/feed_snapshot.py b/feed_snapshot.py
 new file mode 100644
+index 0000000..b961d38
 --- /dev/null
 +++ b/feed_snapshot.py
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,143 @@
 +"""Build the live board from changed cards. Store detailed history next to the feed."""
 +
 +import hashlib
@@ -186,14 +187,16 @@ new file mode 100644
 +            where = (" WHEN " + " OR ".join(f"OLD.{col} IS NOT NEW.{col}" for col in sorted(columns))
 +                     if operation == "UPDATE" else "")
 +            actions = []
++            # An outer UPSERT's update can override INSERT OR IGNORE in a trigger.
++            deduplicate = "ON CONFLICT(kind, key) DO NOTHING;"
 +            if mode:
 +                for item in versions:
 +                    key = f"{item}.{mode[0]}"
-+                    actions.append(f"INSERT OR IGNORE INTO watch_feed_pending SELECT 'mode', {key} "
-+                                   f"WHERE {key} IS NOT NULL;")
++                    actions.append(f"INSERT INTO watch_feed_pending SELECT 'mode', {key} "
++                                   f"WHERE {key} IS NOT NULL {deduplicate}")
 +            if table in ALERT_TABLES or table == "mode_redirects":
 +                kind = "all" if table == "mode_redirects" else "alerts"
-+                actions.append(f"INSERT OR IGNORE INTO watch_feed_pending VALUES ('{kind}', '');")
++                actions.append(f"INSERT INTO watch_feed_pending VALUES ('{kind}', '') {deduplicate}")
 +            name = f"watch_feed_{table}_{operation.lower()}"
 +            db.execute(f"CREATE TEMP TRIGGER IF NOT EXISTS {name} AFTER {operation} ON main.{table}"
 +                       f"{where} BEGIN {' '.join(actions)} END")
@@ -287,9 +290,10 @@ new file mode 100644
 +        return self.store.feed_envelope(timestamp, alerts[:200], self.order)
 diff --git a/test_feed_snapshot.py b/test_feed_snapshot.py
 new file mode 100644
+index 0000000..65c6d9f
 --- /dev/null
 +++ b/test_feed_snapshot.py
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,137 @@
 +import json
 +import tempfile
 +import unittest
@@ -371,6 +375,29 @@ new file mode 100644
 +        cards = self.snapshot.build(STAMP)["modes"]
 +        self.assertEqual([item["mode_id"] for item in cards], ["mode-a"])
 +        self.assertEqual(cards[0]["merged_mode_ids"], ["mode-b"])
++
++    def test_updating_an_existing_rule_coalesces_duplicate_mode_changes(self):
++        self.snapshot.build(STAMP)
++        with self.store.db:
++            self.store.save_rules("mode-a", [], [("reward", '[true,"first"]', 1)], "rule:test")
++            self.store.save_rules("mode-a", [], [("reward", '[true,"second"]', 2)], "rule:test")
++        pending = list(self.store.db.execute("SELECT kind, key FROM temp.watch_feed_pending"))
++        self.assertEqual([tuple(row) for row in pending], [("mode", "mode-a")])
++        with patch.object(self.store, "feed_mode", wraps=self.store.feed_mode) as project:
++            self.snapshot.build(STAMP)
++            self.assertEqual([call.args[0]["id"] for call in project.call_args_list], ["mode-a"])
++
++    def test_updating_an_existing_alert_proof_coalesces_duplicate_alert_changes(self):
++        self.snapshot.build(STAMP)
++        event = {"id": "recent", "mode_id": "mode-a", "name": "Alpha", "change": "new_mode", "stage": "open"}
++        proof = {"source": "fixture", "verification_status": "pending", "observed_at": STAMP}
++        with self.store.db:
++            self.store.db.execute("INSERT INTO alerts VALUES (?,?,?)", ("recent", json.dumps(event), STAMP))
++            self.store.add_proof("recent", proof, None)
++            self.store.add_proof("recent", {**proof, "verification_status": "verified"}, None)
++        actual = self.snapshot.build(STAMP)["alerts"]
++        self.assertEqual(actual, self.store.feed(STAMP)["alerts"])
++        self.assertEqual(actual[0]["verification_status"], "verified")
 +
 +    def test_rolled_back_proof_is_never_published(self):
 +        self.snapshot.build(STAMP)
